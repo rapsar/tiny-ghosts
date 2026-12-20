@@ -54,3 +54,40 @@ classifications in SQLite and never touches originals.
 5. v1 computed only 4 scalars; v2 stores a full 256-bin histogram plus
    ~30 scalars per image so thresholds can be re-investigated without
    re-decoding.
+
+## Banner cropping conventions in v1 (added 2026-12-20)
+
+v1 cropped the burned-in timestamp banner in three places, with two
+distinct conventions:
+
+1. `pre/calculate_image_stats.py` / `pre/mat/calculateImagesStats.m`
+   (statistics path): keep the **top 1280 rows** (absolute crop,
+   `arr[:1280]` / `im(1:1280,:,:)`).
+2. `dsk/api/dsk-hf-api-folder.py` (DeepSeek/Janus path): **drop the bottom
+   160 pixels** (`bottom_banner_height = 160`,
+   `img.crop((0, 0, width, height - 160))`).
+3. `gpt/tg_gpt_preprocess_image.py` (active GPT/VLM path, 02/2025) and
+   `gpt/deprecated/tg-vis-gpt.py`: fixed **1280-px band with 140-px bottom
+   margin** — `crop_height=1280`, `bottom_margin=140`,
+   `top_margin = height - 1280 - 140`.  For 1440-row images this keeps rows
+   20..1300; for 2560-row images it keeps the *middle* band 1140..2420.
+   So v1's stats path and VLM path cropped differently.
+
+Empirical verification on Wakefield Springs night frames (2560x1440,
+2026-12-19/20): the burned-in timestamp text occupies roughly the bottom
+140 rows (rows ~1300-1400: mean 45-60, max 255, 17-23% of pixels >100).
+Without cropping, banner text sets max_intensity=255 and yields ~37 false
+"signal" connected components per frame.  The v1 dsk value
+`bottom_banner_height = 160` matches this measurement (140 + margin).
+
+v2 equivalents (per-deployment config):
+- v1 stats convention  -> `roi.mode = "top_rows", top_rows = 1280` (v2 default)
+- v1 dsk convention    -> `roi.mode = "full", drop_bottom_rows = 160`
+                          (used in config/wakefield-springs.toml)
+- v1 GPT middle-band   -> `roi.mode = "box", box = [0, h-1420, w, h-140]`
+                          (expressible; add a preset if a 2560px deployment
+                          needs it)
+
+v1's VLM path also applied dilation + contrast enhancement before patching
+(`enhance_image`) — relevant for the future Decisions-API stage, not for
+statistics.
