@@ -186,10 +186,10 @@ def generate_report(db, deployment_id: int, root: Path, out_path: Path,
  .card {{ border: 1px solid #333; border-radius: 8px; padding: .8rem; margin-bottom: 1rem; max-width: 100%; }}
  .figs {{ display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-start; max-width: 100%; }}
  figure {{ margin: 0; min-width: 0; flex: 0 1 auto; }}
- figcaption {{ font-size: .7rem; color: #9ab; max-width: 180px; word-break: break-word; }}
+ figcaption {{ font-size: .68rem; color: #9ab; max-width: 110px; word-break: break-word; }}
  img {{ max-width: 100%; height: auto; }}
- img.ctx {{ max-width: 180px; max-height: 16vh; border: 1px solid #444; }}
- img.target {{ max-width: 460px; max-height: 38vh; border: 2px solid #7ad; }}
+ img.ctx {{ max-width: 110px; max-height: 10vh; border: 1px solid #444; }}
+ img.target {{ max-width: 280px; max-height: 24vh; border: 2px solid #7ad; }}
  table {{ max-width: 100%; border-collapse: collapse; font-size: .8rem; }}
  table.res {{ margin-top: .5rem; table-layout: fixed; width: 100%; }}
  table.res th, table.res td {{ border: 1px solid #333; padding: .2rem .5rem; text-align: left;
@@ -201,7 +201,16 @@ def generate_report(db, deployment_id: int, root: Path, out_path: Path,
  .badge.warn {{ background: #553; color: #fd6; }} .badge.err {{ background: #522; color: #f99; }}
  .mono {{ font-family: ui-monospace, monospace; font-size: .72rem; color: #9ab; word-break: break-all; }}
  .sum {{ font-size: .85rem; }} .sum span {{ margin-right: 1rem; white-space: nowrap; }}
+ .controls {{ position: sticky; top: 0; z-index: 10; background: #111; border-bottom: 1px solid #333;
+              padding: .5rem .2rem; display: flex; gap: 1.5rem; flex-wrap: wrap; font-size: .8rem; }}
+ .controls label {{ display: flex; align-items: center; gap: .4rem; }}
+ .controls input[type=range] {{ width: 140px; }}
 </style></head><body>
+<div class="controls">
+  <label>contrast <input type="range" id="contrast" min="1" max="5" step="0.1" value="1"><span id="contrastVal">1.0×</span></label>
+  <label>brightness <input type="range" id="brightness" min="0.5" max="4" step="0.1" value="1"><span id="brightnessVal">1.0×</span></label>
+  <button onclick="resetFilters()">reset</button>
+</div>
 <h1>{_esc(title)}</h1>
 <p class="sum">
   <span>deployment: <b>{_esc(dep_name)}</b></span>
@@ -228,6 +237,21 @@ def generate_report(db, deployment_id: int, root: Path, out_path: Path,
 </table>
 </div>
 {''.join(cards)}
+<script>
+const cSlider = document.getElementById('contrast');
+const bSlider = document.getElementById('brightness');
+function applyFilters() {{
+  const f = 'contrast(' + cSlider.value + ') brightness(' + bSlider.value + ')';
+  document.querySelectorAll('img').forEach(im => {{ im.style.filter = f; }});
+  document.getElementById('contrastVal').textContent = parseFloat(cSlider.value).toFixed(1) + '×';
+  document.getElementById('brightnessVal').textContent = parseFloat(bSlider.value).toFixed(1) + '×';
+}}
+function resetFilters() {{
+  cSlider.value = 1; bSlider.value = 1; applyFilters();
+}}
+cSlider.addEventListener('input', applyFilters);
+bSlider.addEventListener('input', applyFilters);
+</script>
 </body></html>"""
 
     out_path = Path(out_path)
