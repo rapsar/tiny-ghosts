@@ -779,10 +779,16 @@ def test_lite_review_report(dec_env, tmp_path):
     out = generate_review_report(db, dep, archive, tmp_path / "lite.html", dec, pre,
                                  min_probability=0.5)
     page = out.read_text()
-    assert 'width="360"' in page                       # HTML width attribute
-    assert '_enh.jpg' in page                          # enhanced copy referenced
+    assert 'width="1152"' in page                     # HTML width attribute
+    assert '60vw' in page                             # target = 60% of screen
+    assert '15vw' in page                             # context = 15% each
+    assert '_enh.jpg' not in page                     # no enhanced copy by default
     thumbs = list((tmp_path / "lite_thumbs").glob("*.jpg"))
     assert thumbs                                      # physical thumbnails written
     from PIL import Image
     w, h = Image.open(thumbs[0]).size
-    assert w <= 360                                    # physically downscaled
+    assert w <= 1152                                   # physically downscaled
+    # enhanced copies remain available on request
+    out2 = generate_review_report(db, dep, archive, tmp_path / "lite_enh.html",
+                                  dec, pre, min_probability=0.5, enhance=True)
+    assert '_enh.jpg' in out2.read_text()

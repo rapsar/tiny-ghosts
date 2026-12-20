@@ -312,8 +312,8 @@ def generate_review_report(db, deployment_id: int, root: Path, out_path: Path,
                            cfg: DecConfig, pre_cfg,
                            min_probability: float = 0.15,
                            title: str = "tiny-ghosts — review queue",
-                           target_width: int = 360, ctx_width: int = 150,
-                           enhance: bool = True) -> Path:
+                           target_width: int = 1152, ctx_width: int = 288,
+                           enhance: bool = False) -> Path:
     """Lite HTML review report: physical thumbnails + width attributes +
     pre-rendered enhanced target copies. Works without CSS or JS."""
     conn = db.conn
@@ -353,11 +353,12 @@ def generate_review_report(db, deployment_id: int, root: Path, out_path: Path,
             written.add(name)
         return f"{thumb_dir.name}/{name}"
 
-    def img(src, width, border=""):
+    def img(src, width, border="", css_width=None):
         if not src:
             return ""
+        css = css_width or f"{width}px"
         return (f'<img src="{src}" width="{width}" '
-                f'style="width:{width}px;max-width:100%;height:auto;'
+                f'style="width:{css};max-width:100%;height:auto;'
                 f'display:inline-block;vertical-align:top;{border}">')
 
     cards = []
@@ -374,11 +375,12 @@ def generate_review_report(db, deployment_id: int, root: Path, out_path: Path,
             f'category {d["category_at_execution"]} · {d["rel_path"]}</p>',
             '<p style="margin:4px 0">',
             img(thumb(pid, "target", target_width), target_width,
-                "border:2px solid #7ad"),
+                "border:2px solid #7ad", css_width="60vw"),
         ]
         if enhance:
             parts.append(img(thumb(pid, "target", target_width, enh=True),
-                             target_width, "border:2px solid #fd6"))
+                             target_width, "border:2px solid #fd6",
+                             css_width="60vw"))
             parts.append(f'<span style="font-size:11px;color:#fd6">'
                          f'enhanced (contrast ×2, brightness ×1.8)</span>')
         parts.append('</p><p style="margin:4px 0;font-size:11px;color:#9ab">')
@@ -392,7 +394,7 @@ def generate_review_report(db, deployment_id: int, root: Path, out_path: Path,
         ):
             if rid and rid in paths:
                 parts.append(img(thumb(rid, role, ctx_width), ctx_width,
-                                 "border:1px solid #444"))
+                                 "border:1px solid #444", css_width="15vw"))
                 parts.append(f" {caption} (id {rid}) &nbsp; ")
         parts.append('</p>')
         parts.append(f'<p style="margin:2px 0;font-size:12px">human label: {lab_txt}'
@@ -420,8 +422,7 @@ def generate_review_report(db, deployment_id: int, root: Path, out_path: Path,
         f"{n} images (p ≥ {min_probability}) · requests: {reqs['n']} · "
         f"cost: ${reqs['c']:.2f} · thresholds: neg &lt; {cfg.thresholds.negative}, "
         f"pos ≥ {cfg.thresholds.positive}</p>",
-        "<p>Yellow-bordered image = enhanced copy (contrast ×2, brightness ×1.8) "
-        "rendered on disk — no slider needed. Sliders above work in real browsers.</p>",
+        "<p>Contrast/brightness sliders above apply a live filter in real browsers.</p>",
         *cards,
         _LITE_SCRIPT,
         "</body></html>",
