@@ -1,4 +1,14 @@
 # tiny ghosts :ghost:
+
+> **v2 preprocessing pipeline (new, Dec 2026):** fast, fully local image
+> statistics + SQLite storage + configurable four-category pre-classification
+> (`null` / `dark` / `twilight` / `daylight`) in the [`tgpre`](tgpre/) package.
+> See [Quickstart](#quickstart-v2) below, [docs/legacy-audit.md](docs/legacy-audit.md)
+> for how it differs from v1, and [docs/performance.md](docs/performance.md)
+> for benchmarks.  The complete v1 implementation is preserved on the
+> **`legacy-v1`** branch; the scripts under `pre/`, `gpt/`, `llava/`, `dsk/`,
+> `post/` below are the v1 pipeline.
+
 The American West is known for its deserts and canyons, but is also rich in biodiversity. 
 Its inhabitants include fireflies. :bug::sparkles:
 
@@ -74,3 +84,55 @@ Results coming soon in `evals/haystack/`
 - set up a benchmark for VLM performance of firefly detection tasks
 - resolve the problem of stars/planes, which look very much alike flashes
 
+
+---
+
+## Quickstart (v2)
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e ".[dev,exif]"
+
+# 1. compute + store statistics for an archive (incremental, resumable,
+#    originals never modified; ~50-250 img/s on Apple Silicon)
+.venv/bin/python -m tgpre.cli --db /path/to/tg.db --deployment mycam \
+    scan --root /path/to/archive --workers 4
+
+# 2. assign categories from STORED statistics (no JPEG re-decoding)
+.venv/bin/python -m tgpre.cli --db /path/to/tg.db --deployment mycam \
+    --config config/preprocessing.toml classify
+
+# 3. report category counts
+.venv/bin/python -m tgpre.cli --db /path/to/tg.db --deployment mycam report
+
+# tests & benchmark
+.venv/bin/python -m pytest tests/ -q
+.venv/bin/python benchmark/benchmark_imstats.py --input /path/to/archive --n 40
+```
+
+### Categories (routing, not biological classification)
+
+| category | meaning | subsequent processing |
+|---|---|---|
+| `null` | near-black, no localized signal (conservative) | skip |
+| `dark` | near-black + localized luminous signal | classical CV / blob analysis |
+| `twilight` | visible background texture | vision-language model |
+| `daylight` | well-illuminated scene | reference images / segmentation |
+
+All thresholds live in [`config/preprocessing.toml`](config/preprocessing.toml)
+and are **provisional** — validate them against real archive statistics
+before trusting assignments (the interactive imstats explorer is the next
+planned step).  Every classification stores its reason, deciding feature
+values, config hash and uncertainty flags in SQLite, so threshold changes
+can be re-applied without re-decoding images.
+
+### Layout
+
+```
+tgpre/            v2 package: config, imstats (engine), features, classify,
+                  database (SQLite), pipeline, cli
+config/           preprocessing.toml (all thresholds)
+benchmark/        benchmark_imstats.py (worker scaling, bottleneck probe)
+tests/            57 pytest tests (engine, classification, DB, pipeline)
+docs/             legacy-audit.md, performance.md
+pre/ gpt/ ...     legacy v1 scripts (preserved on branch legacy-v1)
+```

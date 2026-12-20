@@ -1,0 +1,24 @@
+[project]
+name = "tiny-ghosts"
+version = "2.0.0"
+description = "Firefly flash detection in trail camera images — v2 preprocessing pipeline"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python-headless>=4.8",
+]
+
+[project.optional-dependencies]
+exif = ["pillow>=10"]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["tgpre*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

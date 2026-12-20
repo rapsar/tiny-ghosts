@@ -1,0 +1,59 @@
+# tiny-ghosts v2 preprocessing configuration
+# All thresholds are PROVISIONAL defaults — validate against real image
+# statistics (imstats explorer, Phase 4) before trusting classifications.
+# Legacy v1 thresholds are documented in docs/legacy-audit.md.
+
+[roi]
+# full | top_rows | bottom_rows | box
+# top_rows=1280 reproduces the legacy v1 crop (excludes bottom banner).
+mode = "top_rows"
+top_rows = 1280
+bottom_rows = 0
+# box = [x0, y0, x1, y1]   # used only when mode = "box"
+
+[intensity]
+# max_rgb | luma | red
+# max_rgb is the most sensitive to faint colored flashes (default).
+representation = "max_rgb"
+# keep the legacy red-channel histogram for v1 comparison
+store_red_histogram = true
+
+[color]
+# chromaticity stats are computed on a downsampled copy (overall scene
+# visibility only — never used for small-flash detection)
+downsample_max_dim = 512
+chroma_threshold = 10
+
+[signal]
+# Stage C adaptive localized-signal detection in near-black images:
+#   threshold = max(abs_floor, median + k * 1.4826 * MAD)
+compute_floor = 10        # skip spatial stats entirely below this max intensity
+compute_max_median = 30.0 # ...and above this median (Stage C images always have
+                          # median < bg_median; effective gate is the max of the two)
+abs_floor = 30
+k = 6.0
+min_component_area = 2
+min_components = 1
+broad_fraction = 0.30     # above this signal-pixel fraction -> twilight + flag
+
+[thresholds]
+# Stage A: max_intensity < null_max_intensity -> null (conservative/low;
+# legacy v1 used 50 on the red channel)
+null_max_intensity = 15
+boundary_margin = 5       # near-boundary uncertainty flag margin
+# Stage B: background visible if ANY of these hold -> Stage D, else Stage C
+bg_median = 6.0
+bg_p90 = 25.0
+bg_frac_above_10 = 0.02
+# Stage D: daylight if median >= day_median, OR chromatic AND lit:
+day_median = 40.0
+day_chroma = 12.0
+day_frac_above_20 = 0.05
+
+[processing]
+workers = 4               # app-level threads; OpenCV releases the GIL
+opencv_threads = 1        # keep 1 when workers > 1 (avoid oversubscription)
+batch_size = 200
+extensions = [".jpg", ".jpeg"]
+recursive = true
+retry_errors = true

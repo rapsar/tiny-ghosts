@@ -22,3 +22,12 @@ private/
 data/
 results/
 pre/deprecated/
+
+# v2 local artifacts
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+.tgpre/
