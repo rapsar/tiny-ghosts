@@ -93,9 +93,10 @@ def temporal_neighbors(frames: list[Target], target: Target, cfg: DecConfig,
             if f.acquired_at is None:
                 j += step
                 continue
-            dt = (f.acquired_at - last_t).total_seconds()
-            if abs(dt) > max_gap:
+            gap = abs((f.acquired_at - last_t).total_seconds())
+            if gap > max_gap:
                 break                      # recording gap — do not cross
+            dt = (f.acquired_at - target.acquired_at).total_seconds()  # relative to TARGET
             out.append((f, dt))
             last_t = f.acquired_at
             j += step

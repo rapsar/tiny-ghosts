@@ -10,6 +10,8 @@ model = "gpt-6-luna"
 mode = "predicate"              # predicate | choice | both
 prompt_version = "firefly_v1"  # file: prompts/<version>.txt
 target_detail = "original"     # low | high | auto | original
+api_key_file = ""               # alternative to OPENAI_API_KEY env var
+                                 # (e.g. "~/.config/tiny-ghosts/openai_key"; keeps secrets out of git)
 
 [context]
 daylight = true
@@ -45,6 +47,7 @@ max_retries = 3
 retry_backoff_seconds = 2.0
 max_targets = 0               # 0 = no limit; safeguard for large runs
 max_cost_usd = 0.0            # 0 = no budget cap; abort run above this
+max_payload_mb = 32.0         # request payload safeguard: split chunks, then error
 
 [pricing]
 # verify against https://developers.openai.com/api/docs/pricing before runs

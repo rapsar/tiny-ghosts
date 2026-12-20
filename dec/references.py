@@ -54,7 +54,7 @@ def _score_twilight(s: dict) -> float:
 
 
 def select_references(db, deployment_id: int, root: Path, cfg: DecConfig,
-                      log=print) -> dict[str, Target | None]:
+                      log=print, exclude_ids: set[int] | None = None) -> dict[str, Target | None]:
     """Returns {'daylight': Target|None, 'twilight': Target|None} plus
     selection metadata in the returned dict under '_meta'."""
     frames = load_deployment_frames(db, deployment_id, root)
@@ -91,8 +91,10 @@ def select_references(db, deployment_id: int, root: Path, cfg: DecConfig,
             meta[role] = f"manual:{t.image_id}"
             log(f"{role} reference: manual override image_id={t.image_id} ({t.rel_path})")
             continue
+        exclude_ids = exclude_ids or set()
         candidates = [f for f in frames
-                      if cats.get(f.image_id) == want_cat and f.image_id in scalars]
+                      if cats.get(f.image_id) == want_cat and f.image_id in scalars
+                      and f.image_id not in exclude_ids]  # never a target as its own ref
         if not candidates:
             refs[role] = None
             meta[role] = f"none (no {want_cat} images)"

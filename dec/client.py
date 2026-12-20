@@ -36,8 +36,15 @@ class ApiResult:
 
 class DecisionsClient:
     def __init__(self, api_key: str | None = None, base_url: str = API_URL,
-                 timeout_s: float = 120.0, transport=None):
-        self.api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY", "")
+                 timeout_s: float = 120.0, transport=None, api_key_file: str = ""):
+        if api_key is None:
+            api_key = os.environ.get("OPENAI_API_KEY", "")
+        if not api_key and api_key_file:
+            try:
+                api_key = open(api_key_file).read().strip()
+            except OSError:
+                api_key = ""
+        self.api_key = api_key
         self.base_url = base_url
         self.timeout_s = timeout_s
         # transport(payload_dict, headers, timeout) -> (status, body_bytes)

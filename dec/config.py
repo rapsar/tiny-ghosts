@@ -25,6 +25,7 @@ class DecisionSection:
     mode: str = "predicate"          # predicate | choice | both
     prompt_version: str = "firefly_v1"
     target_detail: str = "original"  # low | high | auto | original
+    api_key_file: str = ""          # alternative to OPENAI_API_KEY env (keeps secrets out of chat/git)
 
 
 @dataclass
@@ -69,6 +70,7 @@ class ExecutionSection:
     retry_backoff_seconds: float = 2.0
     max_targets: int = 0              # 0 = unlimited
     max_cost_usd: float = 0.0         # 0 = no cap
+    max_payload_mb: float = 32.0      # request payload size safeguard (split/error above)
 
 
 @dataclass
@@ -153,7 +155,7 @@ def detection_config_hash(cfg: DecConfig, prompt_hash: str, roi_hash: str,
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
-def target_context_hash(target_state: tuple, prev: list, nxt: list) -> str:
+def target_context_hash(target_state: tuple, prev: list, nxt: list, refs_state: dict | None = None) -> str:
     """Per-target context identity: target file state + actual temporal
     neighbors (ids + offsets).  Changes here (file edited, neighbors changed)
     produce a NEW detection row instead of overwriting the old one."""
@@ -161,6 +163,7 @@ def target_context_hash(target_state: tuple, prev: list, nxt: list) -> str:
         "target": target_state,
         "prev": [(f.image_id, round(dt, 1)) for f, dt in prev],
         "next": [(f.image_id, round(dt, 1)) for f, dt in nxt],
+        "refs": refs_state or {},
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:16]
 

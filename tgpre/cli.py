@@ -68,6 +68,13 @@ def main(argv: list[str] | None = None) -> int:
     p_sum = sub.add_parser("detect-summary", help="summarize detection results")
     p_sum.add_argument("--dec-config", default="config/decisions.toml")
 
+    p_rep = sub.add_parser("detect-report",
+                           help="write a local HTML report of detection results")
+    p_rep.add_argument("--dec-config", default="config/decisions.toml")
+    p_rep.add_argument("--out", required=True, help="output HTML path")
+    p_rep.add_argument("--config-hash", default=None,
+                       help="detection config hash (default: most recent)")
+
     args = ap.parse_args(argv)
 
     if args.command == "init-config":
@@ -102,6 +109,17 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "report":
             dep_id = db.get_or_create_deployment(args.deployment)
             run_report(db, dep_id)
+        elif args.command == "detect-report":
+            from dec.config import load_dec_config
+            from dec.report import generate_report
+            dec_cfg = load_dec_config(args.dec_config)
+            dep_id = db.get_or_create_deployment(args.deployment)
+            row = db.conn.execute("SELECT root_path FROM deployments WHERE id=?",
+                                  (dep_id,)).fetchone()
+            root = Path(row["root_path"]) if row and row["root_path"] else Path(".")
+            out = generate_report(db, dep_id, root, Path(args.out), dec_cfg,
+                                  config_hash=args.config_hash)
+            print(f"wrote report to {out}")
         elif args.command in ("detect", "detect-summary"):
             from dec.config import load_dec_config
             from dec.runner import run_detect, run_summary

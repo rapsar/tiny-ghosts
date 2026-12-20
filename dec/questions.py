@@ -91,3 +91,30 @@ def extract_usage(data: dict) -> dict:
         "output_tokens": u.get("output_tokens", 0),
         "total_tokens": u.get("total_tokens", 0),
     }
+
+
+VALID_CHOICES = {"negative", "positive", "ambiguous"}
+
+
+def validate_answer(rec: dict, expected_kind: str) -> str | None:
+    """Return an error string if a parsed answer is invalid, else None.
+    expected_kind: 'predicate' or 'choice' (matches the question type)."""
+    kind = rec.get("kind")
+    if kind == "refusal":
+        return "refusal"
+    if kind != expected_kind:
+        return f"unexpected answer type {kind!r} (expected {expected_kind!r})"
+    if expected_kind == "predicate":
+        p = rec.get("probability")
+        if not isinstance(p, (int, float)) or isinstance(p, bool) or not (0.0 <= p <= 1.0):
+            return f"invalid predicate probability: {p!r}"
+    else:
+        sel = rec.get("choice")
+        if sel not in VALID_CHOICES:
+            return f"invalid choice value: {sel!r}"
+        probs = rec.get("probabilities") or {}
+        for k, v in probs.items():
+            if k not in VALID_CHOICES or not isinstance(v, (int, float)) \
+                    or isinstance(v, bool) or not (0.0 <= v <= 1.0):
+                return f"invalid choice probability: {k}={v!r}"
+    return None

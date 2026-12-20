@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS api_requests (
     cache_write_tokens  INTEGER,
     output_tokens       INTEGER,
     cost_usd            REAL,
+    payload_bytes       INTEGER,
+    elapsed_s           REAL,
     payload_hash        TEXT,
     raw_response        TEXT,
     created_at          TEXT NOT NULL
@@ -118,6 +120,12 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     if cols and "target_hash" not in cols:
         conn.execute("ALTER TABLE detections RENAME TO detections_v0")
     conn.executescript(SCHEMA)
+    rcols = [r[1] for r in conn.execute("PRAGMA table_info(api_requests)")]
+    if rcols:
+        if "payload_bytes" not in rcols:
+            conn.execute("ALTER TABLE api_requests ADD COLUMN payload_bytes INTEGER")
+        if "elapsed_s" not in rcols:
+            conn.execute("ALTER TABLE api_requests ADD COLUMN elapsed_s REAL")
     conn.commit()
 
 
@@ -171,14 +179,14 @@ def write_request(conn: sqlite3.Connection, row: dict) -> int:
             """INSERT INTO api_requests
                (deployment_id, config_hash, mode, status, error, uncertain, attempts,
                 input_tokens, cached_tokens, cache_write_tokens, output_tokens,
-                cost_usd, payload_hash, raw_response, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                cost_usd, payload_bytes, elapsed_s, payload_hash, raw_response, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (row["deployment_id"], row["config_hash"], row["mode"], row["status"],
              row.get("error"), int(row.get("uncertain", False)), row.get("attempts"),
              row.get("input_tokens"), row.get("cached_tokens"),
              row.get("cache_write_tokens"), row.get("output_tokens"),
-             row.get("cost_usd"), row.get("payload_hash"),
-             row.get("raw_response"), utcnow()),
+             row.get("cost_usd"), row.get("payload_bytes"), row.get("elapsed_s"),
+             row.get("payload_hash"), row.get("raw_response"), utcnow()),
         )
         return int(cur.lastrowid)
 

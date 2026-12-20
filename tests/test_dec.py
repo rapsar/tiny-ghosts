@@ -19,7 +19,13 @@ from dec.questions import (build_request, choice_question, extract_usage,
                            question_name)
 from dec.references import select_references
 from dec.representations import ImageEncoder, apply_representation
-from dec.runner import run_detect, run_summary, select_targets
+from dec.context import load_deployment_frames, temporal_neighbors
+from dec.persistence import ensure_schema
+from dec.questions import validate_answer
+from dec.references import select_references
+from dec.runner import (plan_detections, run_detect, run_summary,
+                        select_targets)
+from dec.usage import estimate_request
 from tgpre.config import Config as PreConfig
 from tgpre.database import Database
 from tgpre.pipeline import run_classify, run_scan
@@ -576,3 +582,171 @@ def test_benchmark_metrics():
     assert (r, p, fp, fn) == (1.0, 1.0, 0, 0)
     r, p, fp, fn = recall_precision_at([0.9, 0.1, 0.8, 0.2], [1, 1, 0, 0], 0.5)
     assert (r, p, fp, fn) == (0.5, 0.5, 1, 1)
+
+# ------------------------------------------------- review-fix regression tests
+
+def test_temporal_offsets_relative_to_target(dec_env):
+    """REVIEW FIX 4: every temporal offset is relative to the TARGET frame,
+    not cumulative between neighbors."""
+    archive, pre, db, dep, dec = dec_env
+    dec.context.previous_frames = 2
+    dec.context.following_frames = 2
+    dec.context.max_temporal_gap_seconds = 60
+    _frames_with_times(db, dep, archive, [0, 10, 35, 50, 65])
+    frames = load_deployment_frames(db, dep, archive)
+    target = next(f for f in frames if f.rel_path == "f004.jpg")   # t=50
+    prev, nxt = temporal_neighbors(frames, target, dec)
+    assert [f.rel_path for f, _ in prev] == ["f003.jpg", "f002.jpg"]
+    assert [round(dt) for _, dt in prev] == [-15, -40]   # both relative to t=50
+    assert [f.rel_path for f, _ in nxt] == ["f005.jpg"]
+    assert [round(dt) for _, dt in nxt] == [15]
+
+
+def test_target_never_own_spatial_reference(dec_env):
+    """REVIEW FIX 2: a target must not appear as its own shared reference."""
+    archive, pre, db, dep, dec = dec_env
+    ensure_schema(db.conn)
+    frames = load_deployment_frames(db, dep, archive)
+    refs = select_references(db, dep, archive, dec, log=lambda *a: None)
+    day = refs.get("daylight")
+    assert day is not None
+    target = next(f for f in frames if f.image_id == day.image_id)
+    plan = plan_detections(db, dep, archive, pre, dec, "ph", refs, frames, [target])
+    assert len(plan) == 1
+    assert plan[0]["refs_eff"].get("daylight") is None          # self excluded
+    assert ("daylight", day.image_id) not in plan[0]["shared_key"]
+    # other targets keep the reference
+    other = next(f for f in frames if f.image_id != day.image_id)
+    plan2 = plan_detections(db, dep, archive, pre, dec, "ph", refs, frames, [other])
+    assert plan2[0]["refs_eff"].get("daylight") is not None
+
+
+def test_validate_answer_rules():
+    """REVIEW FIX 6: returned probabilities and answer types are validated."""
+    ok_pred = {"kind": "predicate", "probability": 0.5}
+    assert validate_answer(ok_pred, "predicate") is None
+    assert validate_answer({"kind": "predicate", "probability": 1.5}, "predicate")
+    assert validate_answer({"kind": "predicate", "probability": -0.1}, "predicate")
+    assert validate_answer({"kind": "predicate", "probability": "high"}, "predicate")
+    assert validate_answer({"kind": "predicate", "probability": True}, "predicate")
+    assert validate_answer({"kind": "refusal"}, "predicate") == "refusal"
+    assert validate_answer({"kind": "score", "probability": 0.5}, "predicate")
+    ok_choice = {"kind": "choice", "choice": "positive",
+                 "probabilities": {"negative": 0.1, "positive": 0.9, "ambiguous": 0.0}}
+    assert validate_answer(ok_choice, "choice") is None
+    assert validate_answer({"kind": "choice", "choice": "maybe", "probabilities": {}}, "choice")
+    assert validate_answer({"kind": "choice", "choice": "positive",
+                            "probabilities": {"positive": 2.0}}, "choice")
+    assert validate_answer({"kind": "choice", "choice": "positive",
+                            "probabilities": {"star": 0.5}}, "choice")
+
+
+def test_counters_missing_invalid_refused_answers(dec_env):
+    """REVIEW FIX 3: per-image success/failure counters; failures never negative."""
+    archive, pre, db, dep, dec = dec_env
+    dec.context.daylight = False
+    dec.context.twilight = False
+    dec.execution.questions_per_request = 4      # all 4 targets in ONE request
+
+    class FlakyClient(FakeClient):
+        def create_decision(self, payload, *a, **k):
+            res = super().create_decision(payload, *a, **k)
+            answers = res.data["answers"]
+            answers.pop()                                   # one answer missing
+            answers[0]["probability"] = 1.5                  # invalid probability
+            answers[1] = {"type": "refusal",
+                          "name": answers[1]["name"]}        # refusal
+            return res
+
+    s = run_detect(db, dep, archive, pre, dec, client=FlakyClient(),
+                   log=lambda *a: None)
+    assert s["n_ok"] == 1 and s["n_failed"] == 3
+    rows = db.conn.execute(
+        "SELECT status, error, automated, predicate_probability FROM detections").fetchall()
+    assert len(rows) == 4
+    errs = [r for r in rows if r[0] == "error"]
+    oks = [r for r in rows if r[0] == "done"]
+    assert len(errs) == 3 and len(oks) == 1
+    assert all(r[2] is None and r[3] is None for r in errs)   # no manufactured negatives
+    joined = " ".join(r[1] for r in errs)
+    assert "missing" in joined and "invalid predicate probability" in joined \
+        and "refusal" in joined
+
+
+def test_payload_size_safeguard(dec_env):
+    """REVIEW FIX 5: oversized payloads are split, then recorded as errors."""
+    archive, pre, db, dep, dec = dec_env
+    dec.context.daylight = False
+    dec.context.twilight = False
+    dec.execution.questions_per_request = 2
+    dec.execution.max_payload_mb = 1e-6        # 1-byte cap: everything exceeds
+    logs = []
+    client = FakeClient()
+    s = run_detect(db, dep, archive, pre, dec, client=client,
+                   log=lambda *a: logs.append(" ".join(map(str, a))))
+    assert len(client.calls) == 0               # nothing billable submitted
+    assert s["n_ok"] == 0 and s["n_failed"] == 4
+    assert any("split chunk" in l for l in logs)   # split path exercised
+    rows = db.conn.execute("SELECT status, error FROM detections").fetchall()
+    assert all(r[0] == "error" and "exceeds" in r[1] for r in rows)
+
+
+def test_request_metadata_recorded(dec_env):
+    archive, pre, db, dep, dec = dec_env
+    dec.context.daylight = False
+    dec.context.twilight = False
+    run_detect(db, dep, archive, pre, dec, client=FakeClient(), log=lambda *a: None)
+    rows = db.conn.execute(
+        "SELECT payload_bytes, elapsed_s FROM api_requests").fetchall()
+    assert rows and all(r[0] > 1000 and r[1] >= 0 for r in rows)
+
+
+def test_inflight_budget_accounting(dec_env):
+    """REVIEW FIX 1: budget check includes in-flight requests.
+    With concurrency=2 and a cap of ~2.2x per-request cost, exactly 2
+    requests may be submitted before the run aborts."""
+    archive, pre, db, dep, dec = dec_env
+    dec.context.daylight = False
+    dec.context.twilight = False
+    dec.execution.questions_per_request = 1     # 4 single-target chunks
+    dec.execution.max_concurrent_requests = 2
+    est = estimate_request(dec, 1, 0, 0, 1, dec.decision.target_detail,
+                           dec.context.daylight_detail, dec.context.temporal_detail)
+    tokens = est["estimated_input_tokens"]
+    dec.execution.max_cost_usd = 2.2 * est["estimated_cost_usd"]
+
+    class EchoUsageClient(FakeClient):
+        """Returns usage identical to the planning estimate (actual == est)."""
+        def create_decision(self, payload, *a, **k):
+            res = super().create_decision(payload, *a, **k)
+            res.data["usage"] = {
+                "input_tokens": tokens, "output_tokens": 0,
+                "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+                "total_tokens": tokens}
+            return res
+
+    client = EchoUsageClient()
+    s = run_detect(db, dep, archive, pre, dec, client=client, log=lambda *a: None)
+    assert len(client.calls) == 2               # third would exceed cap in flight
+    assert s["abort_reason"] is not None
+    assert "budget cap" in s["abort_reason"]
+
+
+def test_html_report(dec_env, tmp_path):
+    archive, pre, db, dep, dec = dec_env
+    dec.decision.mode = "both"
+    # targets 1,3,5 — image 4 (daylight) stays out so it can serve as reference
+    run_detect(db, dep, archive, pre, dec, ids=[1, 3, 5],
+               client=FakeClient(probability=0.9), log=lambda *a: None)
+    db.conn.execute(
+        "INSERT INTO human_labels (image_id, label, reviewer, created_at) "
+        "VALUES (1, 'positive', 'tester', '2026-01-01T00:00:00Z')")
+    db.conn.commit()
+    from dec.report import generate_report
+    out = generate_report(db, dep, archive, tmp_path / "rep.html", dec)
+    page = out.read_text()
+    assert "TARGET" in page and "DAYLIGHT REF" in page
+    assert "0.900" in page                       # predicate probability rendered
+    assert "positive (tester)" in page           # human label joined
+    assert "file://" in page                     # images referenced by URI
+    assert 'class="badge warn"' not in page     # pred 0.9 + choice positive agree

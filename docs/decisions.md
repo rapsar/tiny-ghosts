@@ -98,3 +98,34 @@ default; `--include-null` enables false-negative audits.
   cross-question image references) — benchmarking mode only
 - Benchmark metrics module exists (`benchmark/evaluate_decisions.py`) but the
   labeled-set evaluation has not been run
+
+## Review fixes (2026-12, pre-smoke-test)
+
+Addressed before the controlled live smoke test:
+
+1. **In-flight budget accounting** — the cost cap check now includes estimated
+   costs of requests currently in flight (`spent + in_flight_est + new_est`),
+   not just completed spend.
+2. **Self-reference prevention** — targets are selected before references;
+   `select_references(exclude_ids=...)` and a per-target `refs_eff` guard ensure
+   a target never appears as its own daylight/twilight reference. Affected
+   targets get a distinct `shared_key` (and thus request grouping).
+3. **Per-image counters** — `n_ok`/`n_failed` count images, not requests;
+   missing, refused, or invalid answers mark only the affected image as
+   `status='error'` with `automated=NULL` (never a manufactured negative).
+4. **Temporal offsets relative to target** — every previous/following frame
+   offset is `(frame.acquired_at - target.acquired_at)`, while gap detection
+   still walks consecutive frames.
+5. **Payload size safeguard** — `execution.max_payload_mb` (default 32 MB):
+   oversized chunks are split in two; a single target still over the cap is
+   recorded as an error without submitting. `payload_bytes` and `elapsed_s`
+   are stored per request.
+6. **Answer validation** — `validate_answer()` checks answer type, refusal,
+   choice values, and that all probabilities are numbers in [0, 1].
+
+Also added: `decision.api_key_file` (read the API key from a file, keeping
+secrets out of chat and git), and `tgpre detect-report` — a single-file local
+HTML report (`dec/report.py`) showing each target with its contextual images,
+predicate/choice probabilities, human labels, per-request usage/cost, and
+predicate-vs-choice disagreement badges. Automated classes in the report are
+recomputed at the *current* configured thresholds.

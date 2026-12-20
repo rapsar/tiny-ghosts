@@ -18,6 +18,7 @@ import hashlib
 import json
 import random
 import time
+from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
@@ -34,7 +35,8 @@ from .persistence import (ensure_schema, existing_done, finish_run,
                           write_request)
 from .questions import (CHOICE_QUESTION, PREDICATE_QUESTION, build_request,
                         choice_question, extract_usage, parse_answers,
-                        parse_question_name, predicate_question, question_name)
+                        parse_question_name, predicate_question, question_name,
+                        validate_answer)
 from .references import ref_file_state, select_references
 from .representations import ImageEncoder
 from .usage import cost_from_usage, estimate_request
@@ -95,48 +97,67 @@ def plan_detections(db: Database, deployment_id: int, root: Path,
     """Build the per-target plan: temporal context + two-level identity.
 
     config_hash is configuration-level (shared by all targets in the run);
-    target_hash captures per-target context (file state + actual neighbors).
+    target_hash captures per-target context (file state + actual neighbors +
+    effective references after self-reference exclusion).
     """
     roi_hash = pre_cfg.stats_hash()
     done = existing_done(db.conn, deployment_id)
-    refs_state = {"daylight": ref_file_state(refs.get("daylight")),
-                  "twilight": ref_file_state(refs.get("twilight"))}
+    global_refs_state = {"daylight": ref_file_state(refs.get("daylight")),
+                         "twilight": ref_file_state(refs.get("twilight"))}
     temporal_config = {
         "previous_frames": cfg.context.previous_frames,
         "following_frames": cfg.context.following_frames,
         "max_gap_s": cfg.context.max_temporal_gap_seconds,
         "temporal_detail": cfg.context.temporal_detail,
     }
-    config_hash = detection_config_hash(cfg, prompt_hash, roi_hash, refs_state,
+    config_hash = detection_config_hash(cfg, prompt_hash, roi_hash, global_refs_state,
                                         temporal_config)
     pos = {f.image_id: i for i, f in enumerate(frames)}
     plan = []
     for t in targets:
         prev, nxt = temporal_neighbors(frames, t, cfg, pos)
+        # REVIEW FIX: never let a target serve as its own spatial reference
+        refs_eff = {k: v for k, v in refs.items() if k != "_meta"}
+        for role in ("daylight", "twilight"):
+            r = refs_eff.get(role)
+            if r is not None and r.image_id == t.image_id:
+                refs_eff[role] = None
+        refs_state = {"daylight": ref_file_state(refs_eff.get("daylight")),
+                      "twilight": ref_file_state(refs_eff.get("twilight"))}
+        shared_key = tuple(sorted((k, v.image_id) for k, v in refs_eff.items()
+                                  if v is not None))
         target_hash = target_context_hash(
-            (t.image_id, t.mtime, t.size, t.stats_hash), prev, nxt)
+            (t.image_id, t.mtime, t.size, t.stats_hash), prev, nxt, refs_state)
         if not force and (t.image_id, config_hash, target_hash) in done:
             continue                      # incremental: already detected
         plan.append({"target": t, "prev": prev, "next": nxt,
                      "config_hash": config_hash, "target_hash": target_hash,
-                     "roi_hash": roi_hash})
+                     "roi_hash": roi_hash, "refs_eff": refs_eff,
+                     "shared_key": shared_key})
     return plan
 
 
 def group_chunks(plan: list[dict], cfg: DecConfig) -> list[list[dict]]:
     """Group planned targets into requests respecting questions_per_request.
-    Mode 'both' costs 2 questions per target."""
+    Chunks are homogeneous in shared context (shared_key) so one shared input
+    serves the whole request.  Mode 'both' costs 2 questions per target."""
     qpt = 2 if cfg.decision.mode == "both" else 1
     per_request = max(1, cfg.execution.questions_per_request // qpt)
-    return [plan[i:i + per_request] for i in range(0, len(plan), per_request)]
+    groups: dict[tuple, list[dict]] = {}
+    for item in plan:
+        groups.setdefault(item["shared_key"], []).append(item)
+    chunks: list[list[dict]] = []
+    for key in sorted(groups, key=str):
+        items = groups[key]
+        chunks.extend(items[i:i + per_request] for i in range(0, len(items), per_request))
+    return chunks
 
-
-# ---------------------------------------------------------------- execution
 
 def _base_row(deployment_id: int, cfg: DecConfig, prompt_version: str,
-              prompt_hash: str, item: dict, refs: dict) -> dict:
+              prompt_hash: str, item: dict) -> dict:
     t: Target = item["target"]
     prev, nxt = item["prev"], item["next"]
+    refs_eff = item["refs_eff"]
     return {
         "image_id": t.image_id, "deployment_id": deployment_id,
         "config_hash": item["config_hash"], "target_hash": item["target_hash"],
@@ -144,8 +165,8 @@ def _base_row(deployment_id: int, cfg: DecConfig, prompt_version: str,
         "model": cfg.decision.model, "prompt_version": prompt_version,
         "prompt_hash": prompt_hash, "category": t.category,
         "representation": cfg.images.representation, "roi_hash": item["roi_hash"],
-        "daylight_ref_id": refs["daylight"].image_id if refs.get("daylight") else None,
-        "twilight_ref_id": refs["twilight"].image_id if refs.get("twilight") else None,
+        "daylight_ref_id": refs_eff["daylight"].image_id if refs_eff.get("daylight") else None,
+        "twilight_ref_id": refs_eff["twilight"].image_id if refs_eff.get("twilight") else None,
         "prev_frame_id": prev[-1][0].image_id if prev else None,
         "next_frame_id": nxt[0][0].image_id if nxt else None,
         "prev_offset_s": prev[-1][1] if prev else None,
@@ -154,8 +175,8 @@ def _base_row(deployment_id: int, cfg: DecConfig, prompt_version: str,
 
 
 def _chunk_payload(chunk: list[dict], shared_parts: list[dict], encoder: ImageEncoder,
-                   cfg: DecConfig) -> tuple[dict, list[tuple[dict, str]]]:
-    """Build request payload + list of (base_row, question_kind) for parsing."""
+                   cfg: DecConfig) -> tuple[dict, list[tuple[dict, str, str]]]:
+    """Build request payload + list of (base_row, question_kind, name) for parsing."""
     questions, mapping = [], []
     for item in chunk:
         t: Target = item["target"]
@@ -188,10 +209,7 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
     t0 = time.time()
 
     frames = load_deployment_frames(db, deployment_id, root)
-    refs = select_references(db, deployment_id, root, cfg, log=log)
-    encoder = ImageEncoder(pre_cfg, cfg.images, pre_cfg.stats_hash())
-    shared_parts = build_shared_input(encoder, cfg, prompt_text, refs)
-
+    # targets first, so references can exclude them (never self-references)
     targets = select_targets(db, deployment_id, root, cfg, limit=limit, sample=sample,
                              seed=seed, ids=ids, date_from=date_from, date_to=date_to,
                              categories=categories, include_null=include_null)
@@ -202,6 +220,17 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
     log(f"selected {len(targets)} targets "
         f"(categories={categories or cfg.selection.categories}, "
         f"include_null={include_null if include_null is not None else cfg.selection.include_null})")
+    refs = select_references(db, deployment_id, root, cfg, log=log,
+                             exclude_ids={t.image_id for t in targets})
+    encoder = ImageEncoder(pre_cfg, cfg.images, pre_cfg.stats_hash())
+    shared_cache: dict[tuple, list[dict]] = {}
+
+    def get_shared(item: dict) -> list[dict]:
+        key = item["shared_key"]
+        if key not in shared_cache:
+            shared_cache[key] = build_shared_input(encoder, cfg, prompt_text,
+                                                   item["refs_eff"])
+        return shared_cache[key]
 
     plan = plan_detections(db, deployment_id, root, pre_cfg, cfg, prompt_hash,
                            refs, frames, targets, force=force)
@@ -209,7 +238,7 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
         f"({len(targets) - len(plan)} already done for this configuration)")
     for item in plan:
         item["base"] = _base_row(deployment_id, cfg, cfg.decision.prompt_version,
-                                 prompt_hash, item, refs)
+                                 prompt_hash, item)
     chunks = group_chunks(plan, cfg)
     n_questions = sum((2 if cfg.decision.mode == "both" else 1) * len(c) for c in chunks)
 
@@ -224,12 +253,11 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
     if dry_run:
         qpt = 2 if cfg.decision.mode == "both" else 1
         tot_tokens = tot_cost = 0.0
-        n_ref_imgs = sum(1 for r in ("daylight", "twilight") if refs.get(r))
         for chunk in chunks:
-            n_targets = len(chunk)
+            n_ref_imgs = len(chunk[0]["shared_key"])
             n_temporal = sum(len(i["prev"]) + len(i["next"]) for i in chunk)
             est = estimate_request(
-                cfg, n_target_images=n_targets * qpt, n_ref_images=n_ref_imgs,
+                cfg, n_target_images=len(chunk) * qpt, n_ref_images=n_ref_imgs,
                 n_temporal_images=n_temporal * qpt, n_questions=len(chunk) * qpt,
                 target_detail=cfg.decision.target_detail,
                 ref_detail=cfg.context.daylight_detail,
@@ -249,10 +277,10 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
         return summary
 
     # ---- live execution ----
-    client = client or DecisionsClient()
+    client = client or DecisionsClient(api_key_file=cfg.decision.api_key_file)
     if not client.api_key:
-        log("ERROR: OPENAI_API_KEY not set — aborting before any request")
-        summary["errors"].append("OPENAI_API_KEY not set")
+        log("ERROR: no API key (set OPENAI_API_KEY or decision.api_key_file) — aborting")
+        summary["errors"].append("no API key configured")
         return summary
 
     n_reset = reset_processing(db.conn, deployment_id)
@@ -260,7 +288,8 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
         log(f"WARNING: recovered {n_reset} interrupted 'processing' detections → "
             "pending; they will be re-sent (possible duplicate charges)")
 
-    run_id = start_run(db.conn, deployment_id, plan[0]["config_hash"] if plan else None,
+    run_id = start_run(db.conn, deployment_id,
+                       plan[0]["config_hash"] if plan else None,
                        cfg.decision.mode, False,
                        {"limit": limit, "sample": sample, "force": force})
     summary["run_id"] = run_id
@@ -270,45 +299,75 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
         write_detection(db.conn, {**item["base"], "status": "processing"})
 
     spent = 0.0
+    inflight_est = 0.0
     abort_reason: str | None = None
     in_flight: dict = {}
-    chunk_iter = iter(enumerate(chunks))
+    chunk_q = deque(chunks)
+    req_counter = 0
     exhausted = False
 
     def submit_next(pool) -> bool:
-        nonlocal exhausted, abort_reason
-        try:
-            ci, chunk = next(chunk_iter)
-        except StopIteration:
+        nonlocal exhausted, abort_reason, req_counter, inflight_est
+        if not chunk_q:
             exhausted = True
             return False
-        # budget safeguard (estimated chunk cost)
+        chunk = chunk_q.popleft()
         qpt = 2 if cfg.decision.mode == "both" else 1
         n_temporal = sum(len(i["prev"]) + len(i["next"]) for i in chunk)
-        n_ref_imgs = sum(1 for r in ("daylight", "twilight") if refs.get(r))
+        n_ref_imgs = len(chunk[0]["shared_key"])
         est = estimate_request(cfg, len(chunk) * qpt, n_ref_imgs, n_temporal * qpt,
                                len(chunk) * qpt, cfg.decision.target_detail,
-                               cfg.context.daylight_detail, cfg.context.temporal_detail)
-        if cfg.execution.max_cost_usd and spent + est["estimated_cost_usd"] > cfg.execution.max_cost_usd:
+                               cfg.context.daylight_detail,
+                               cfg.context.temporal_detail)
+        est_cost = est["estimated_cost_usd"]
+        # REVIEW FIX: budget accounts for in-flight requests, not just spent
+        if cfg.execution.max_cost_usd and \
+                spent + inflight_est + est_cost > cfg.execution.max_cost_usd:
             abort_reason = (f"budget cap ${cfg.execution.max_cost_usd} reached "
-                            f"(spent ${spent:.2f})")
+                            f"(spent ${spent:.2f} + in-flight ~${inflight_est:.2f})")
             log(f"ABORT: {abort_reason}")
             summary["errors"].append(abort_reason)
             exhausted = True
             return False
-        payload, mapping = _chunk_payload(chunk, shared_parts, encoder, cfg)
-        payload_hash = hashlib.sha256(
-            json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+        payload, mapping = _chunk_payload(chunk, get_shared(chunk[0]), encoder, cfg)
+        payload_json = json.dumps(payload)
+        payload_bytes = len(payload_json.encode())
+        # REVIEW FIX: request payload size safeguard (split or error)
+        cap_bytes = cfg.execution.max_payload_mb * 1e6
+        if payload_bytes > cap_bytes:
+            if len(chunk) > 1:
+                mid = len(chunk) // 2
+                chunk_q.appendleft(chunk[mid:])
+                chunk_q.appendleft(chunk[:mid])
+                log(f"  payload {payload_bytes / 1e6:.1f} MB > cap "
+                    f"{cfg.execution.max_payload_mb} MB — split chunk in two")
+                return True
+            for item in chunk:
+                write_detection(db.conn, {**item["base"], "status": "error",
+                    "error": f"payload {payload_bytes} bytes exceeds "
+                             f"max_payload_mb={cfg.execution.max_payload_mb}"})
+            summary["n_failed"] += len(chunk)
+            summary["errors"].append(
+                f"single-target payload {payload_bytes} bytes exceeds cap")
+            log(f"  payload {payload_bytes / 1e6:.1f} MB exceeds cap for a single "
+                f"target — recorded as error")
+            return True
+        req_counter += 1
+        ci = req_counter
+        payload_hash = hashlib.sha256(payload_json.encode()).hexdigest()[:16]
         fut = pool.submit(client.create_decision, payload,
                           cfg.execution.max_retries, cfg.execution.retry_backoff_seconds)
-        in_flight[fut] = (ci, chunk, mapping, payload_hash)
-        log(f"  submitted request {ci + 1}/{len(chunks)} "
-            f"({len(chunk)} targets, {len(payload['questions'])} questions)")
+        in_flight[fut] = (ci, chunk, mapping, payload_hash, est_cost, payload_bytes)
+        inflight_est += est_cost
+        log(f"  submitted request {ci}/{len(chunks)} "
+            f"({len(chunk)} targets, {len(payload['questions'])} questions, "
+            f"{payload_bytes / 1e6:.1f} MB)")
         return True
 
     def handle(fut) -> None:
-        nonlocal spent
-        ci, chunk, mapping, payload_hash = in_flight.pop(fut)
+        nonlocal spent, inflight_est
+        ci, chunk, mapping, payload_hash, est_cost, payload_bytes = in_flight.pop(fut)
+        inflight_est -= est_cost
         res = fut.result()
         if res.ok:
             usage = extract_usage(res.data)
@@ -320,6 +379,7 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
                 "config_hash": chunk[0]["config_hash"], "mode": cfg.decision.mode,
                 "status": "done", "attempts": res.attempts,
                 **usage, "cost_usd": cost, "payload_hash": payload_hash,
+                "payload_bytes": payload_bytes, "elapsed_s": round(res.elapsed_s, 3),
                 "raw_response": json.dumps(res.data)[:200000]})
             answers = {a["name"]: a for a in parse_answers(res.data)}
             by_image: dict[int, dict] = {}
@@ -327,31 +387,34 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
                 entry = by_image.setdefault(base["image_id"],
                                             {"base": base, "answers": {}})
                 entry["answers"][kind] = answers.get(name)
+            n_ok = n_err = 0
             for image_id, entry in by_image.items():
                 row = dict(entry["base"])
                 row["request_id"] = req_id
-                problems = []
-                pred = entry["answers"].get("pred")
-                choice = entry["answers"].get("choice")
-                if cfg.decision.mode in ("predicate", "both"):
-                    if pred is None:
-                        problems.append("predicate answer missing")
-                    elif pred["kind"] == "refusal":
-                        problems.append("predicate refused")
-                    else:
-                        p = pred.get("probability")
+                problems: list[str] = []
+                # REVIEW FIX: validate answer types and probabilities
+                for kind, expected in (("pred", "predicate"), ("choice", "choice")):
+                    if cfg.decision.mode == "predicate" and kind != "pred":
+                        continue
+                    if cfg.decision.mode == "choice" and kind != "choice":
+                        continue
+                    rec = entry["answers"].get(kind)
+                    if rec is None:
+                        problems.append(f"{kind} answer missing")
+                        continue
+                    err = validate_answer(rec, expected)
+                    if err:
+                        problems.append(f"{kind}: {err}")
+                        continue
+                    if kind == "pred":
+                        p = rec.get("probability")
                         row["predicate_probability"] = p
                         row["automated"] = (classify_probability(p, cfg)
                                             if p is not None else None)
-                        row["raw_answer"] = json.dumps(pred["raw"])
-                if cfg.decision.mode in ("choice", "both"):
-                    if choice is None:
-                        problems.append("choice answer missing")
-                    elif choice["kind"] == "refusal":
-                        problems.append("choice refused")
+                        row["raw_answer"] = json.dumps(rec["raw"])
                     else:
-                        probs = choice.get("probabilities", {})
-                        sel = choice.get("choice")
+                        probs = rec.get("probabilities", {})
+                        sel = rec.get("choice")
                         row["choice_selected"] = sel
                         row["prob_negative"] = probs.get("negative")
                         row["prob_positive"] = probs.get("positive")
@@ -360,31 +423,40 @@ def run_detect(db: Database, deployment_id: int, root: Path, pre_cfg: PreConfig,
                             row["automated"] = {"negative": "negative",
                                                 "positive": "positive"}.get(
                                                     sel, "requires_review")
-                        row["raw_answer"] = json.dumps(choice["raw"])
+                        row["raw_answer"] = json.dumps(rec["raw"])
                 if problems:
                     row["status"] = "error"
                     row["error"] = "; ".join(problems)
-                    row["automated"] = None      # never interpret failure as negative
+                    row["automated"] = None   # never interpret failure as negative
                     summary["errors"].append(f"image {image_id}: {row['error']}")
+                    n_err += 1
                 else:
                     row["status"] = "done"
+                    n_ok += 1
                 write_detection(db.conn, row)
-            summary["n_ok"] += len(by_image)
+            # REVIEW FIX: counters reflect per-image outcomes, not request success
+            summary["n_ok"] += n_ok
+            summary["n_failed"] += n_err
         else:
             req_id = write_request(db.conn, {
                 "deployment_id": deployment_id,
                 "config_hash": chunk[0]["config_hash"], "mode": cfg.decision.mode,
                 "status": "error", "error": res.error, "uncertain": res.uncertain,
-                "attempts": res.attempts, "payload_hash": payload_hash})
+                "attempts": res.attempts, "payload_hash": payload_hash,
+                "payload_bytes": payload_bytes, "elapsed_s": round(res.elapsed_s, 3)})
             msg = res.error or "unknown error"
             if res.uncertain:
                 msg += " [completion uncertain — possible duplicate charge on retry]"
-            summary["errors"].append(f"request {ci + 1}: {msg}")
+            summary["errors"].append(f"request {ci}: {msg}")
+            seen = set()
             for base, kind, name in mapping:
+                if base["image_id"] in seen:
+                    continue
+                seen.add(base["image_id"])
                 write_detection(db.conn, {**base, "status": "error", "error": msg,
                                           "request_id": req_id})
-            summary["n_failed"] += len({b["image_id"] for b, _, _ in mapping})
-        log(f"  request {ci + 1} finished: ok={res.ok} cost_so_far=${spent:.4f} "
+            summary["n_failed"] += len(seen)
+        log(f"  request {ci} finished: ok={res.ok} cost_so_far=${spent:.4f} "
             f"({summary['n_ok']} ok / {summary['n_failed']} failed targets)")
 
     with ThreadPoolExecutor(max_workers=cfg.execution.max_concurrent_requests) as pool:
