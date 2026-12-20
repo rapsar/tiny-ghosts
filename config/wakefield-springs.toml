@@ -7,10 +7,11 @@
 # Without cropping, the banner text sets max_intensity=255 and would be
 # detected as "signal" in Stage C -> false dark classifications.
 #
-# Crop: drop the bottom 160 rows (banner ~140 rows + margin).  For these
-# 1440-row images this is identical to legacy v1's top_rows=1280, but it is
-# resolution-independent.  Use mode="full" + drop_bottom_rows so other
-# resolutions from the same camera are handled correctly too.
+# Crop: drop the bottom 160 rows (v1 dsk convention bottom_banner_height=160).
+# Measured 2026-12-20 with `tgpre banner` (80-frame sample, 57 dark frames):
+# banner text cluster = bottom 120 rows (rows ~1320-1439), tool recommends
+# 140 (measured + 20px margin); we keep v1's 160 for extra safety margin.
+# For these 1440-row images this is identical to legacy v1's top_rows=1280.
 
 [roi]
 mode = "full"

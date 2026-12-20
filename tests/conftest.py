@@ -34,9 +34,10 @@ def add_spot(arr, value, size=8, y=10, x=10):
 
 @pytest.fixture
 def cfg():
-    """Default config adapted for small synthetic images."""
+    """Default config adapted for small synthetic images (no banner crop)."""
     c = Config()
     c.roi.mode = "full"
+    c.roi.drop_bottom_rows = 0
     return c
 
 

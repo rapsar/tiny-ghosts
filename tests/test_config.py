@@ -7,7 +7,8 @@ from tgpre.config import Config, load_config, save_config
 
 def test_defaults(cfg=None):
     c = Config()
-    assert c.roi.mode == "top_rows" and c.roi.top_rows == 1280
+    assert c.roi.mode == "full" and c.roi.drop_bottom_rows == 160  # standardized banner crop
+    assert c.roi.top_rows == 1280  # legacy v1 stats crop, used only in top_rows mode
     assert c.intensity.representation == "max_rgb"
     assert c.thresholds.null_max_intensity == 15
 

@@ -4,17 +4,17 @@
 # Legacy v1 thresholds are documented in docs/legacy-audit.md.
 
 [roi]
-# full | top_rows | bottom_rows | box
-# top_rows=1280 reproduces the legacy v1 crop (excludes bottom banner).
-mode = "top_rows"
-top_rows = 1280
-bottom_rows = 0
+# Standardized convention (Dec 2026): drop the bottom 160 rows — the v1 dsk
+# script's bottom_banner_height=160, confirmed by measurement on Wakefield
+# Springs frames (banner ~ bottom 140 rows).  Per-deployment overrides remain
+# possible; `tgpre banner --root <archive>` measures the banner automatically.
+# Legacy alternatives: mode="top_rows" top_rows=1280 (v1 stats path), or
+# mode="box" for the v1 GPT middle-band convention.
+mode = "full"
+top_rows = 1280        # used only when mode = "top_rows" (legacy v1 stats crop)
+bottom_rows = 0        # used only when mode = "bottom_rows" (top-banner crop)
 # box = [x0, y0, x1, y1]   # used only when mode = "box"
-# drop_bottom_rows trims the bottom N rows of the selected region AFTER the
-# mode crop — resolution-independent crop for burned-in timestamp banners.
-# See config/wakefield-springs.toml for a verified example (banner = bottom
-# ~140 rows on 2560x1440 images; verified by row-profile analysis).
-drop_bottom_rows = 0
+drop_bottom_rows = 160
 
 [intensity]
 # max_rgb | luma | red

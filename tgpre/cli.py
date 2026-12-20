@@ -21,7 +21,7 @@ from .pipeline import run_classify, run_report, run_scan
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="tgpre", description=__doc__)
     ap.add_argument("--config", default=None, help="TOML config file (default: built-in defaults)")
-    ap.add_argument("--db", required=True, help="SQLite database path")
+    ap.add_argument("--db", default=None, help="SQLite database path")
     ap.add_argument("--deployment", default="default", help="deployment name")
     sub = ap.add_subparsers(dest="command", required=True)
 
@@ -32,6 +32,10 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("classify", help="assign categories from stored statistics")
     sub.add_parser("report", help="print category counts and processing status")
+
+    p_banner = sub.add_parser("banner", help="measure the burned-in banner height from a frame sample")
+    p_banner.add_argument("--root", required=True, help="image archive root (read-only)")
+    p_banner.add_argument("--sample", type=int, default=60, help="number of frames to sample")
 
     p_init = sub.add_parser("init-config", help="write the default config to a TOML file")
     p_init.add_argument("--out", required=True)
@@ -44,6 +48,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     cfg = load_config(args.config) if args.config else Config()
+    if args.command == "banner":
+        from .banner import detect_banner
+        detect_banner(args.root, cfg, sample=args.sample)
+        return 0
+
+    if not args.db:
+        ap.error(f"--db is required for '{args.command}'")
     db = Database(args.db)
     try:
         if args.command == "scan":

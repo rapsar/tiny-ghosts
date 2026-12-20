@@ -18,6 +18,7 @@ def env(tmp_path):
     archive.mkdir()
     cfg = Config()
     cfg.roi.mode = "full"
+    cfg.roi.drop_bottom_rows = 0
     cfg.processing.workers = 2
     cfg.processing.batch_size = 2
     db = Database(tmp_path / "tg.db")

@@ -30,14 +30,15 @@ class ROIConfig:
     The original JPEG is never modified; the crop only affects statistics.
     """
 
-    mode: str = "top_rows"
+    mode: str = "full"
     top_rows: int = 1280
     bottom_rows: int = 0
     box: list[int] | None = None  # [x0, y0, x1, y1]
-    drop_bottom_rows: int = 0  # additionally trim the bottom N rows of the selected
-        # region — resolution-independent crop for burned-in timestamp banners.
-        # e.g. 160 for cameras whose banner occupies the bottom ~140 rows
-        # (verified by row-profile analysis, see config/wakefield-springs.toml)
+    drop_bottom_rows: int = 160  # standardized bottom-banner crop (v1 dsk
+        # convention bottom_banner_height=160, verified on Wakefield Springs
+        # frames: banner ~ bottom 140 rows).  Trims the bottom N rows of the
+        # selected region after the mode crop; set 0 to disable.
+        # Measure per deployment with: python -m tgpre.cli banner --root <dir>
 
 
 @dataclass
