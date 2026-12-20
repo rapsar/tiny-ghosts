@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .config import Config, load_config, save_config
 from .database import Database
-from .pipeline import run_classify, run_report, run_scan
+from .pipeline import run_classify, run_export, run_report, run_scan
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,6 +37,13 @@ def main(argv: list[str] | None = None) -> int:
     p_banner.add_argument("--root", required=True, help="image archive root (read-only)")
     p_banner.add_argument("--sample", type=int, default=60, help="number of frames to sample")
 
+    p_export = sub.add_parser("export", help="materialize per-category symlink/copy folders")
+    p_export.add_argument("--out", required=True, help="output directory for <category>/ folders")
+    p_export.add_argument("--categories", default=None,
+                          help="comma-separated subset, e.g. dark,twilight (default: all)")
+    p_export.add_argument("--copy", action="store_true",
+                          help="copy files instead of symlinking (default: symlink)")
+
     p_init = sub.add_parser("init-config", help="write the default config to a TOML file")
     p_init.add_argument("--out", required=True)
 
@@ -57,7 +64,12 @@ def main(argv: list[str] | None = None) -> int:
         ap.error(f"--db is required for '{args.command}'")
     db = Database(args.db)
     try:
-        if args.command == "scan":
+        if args.command == "export":
+            dep_id = db.get_or_create_deployment(args.deployment, "")
+            cats = args.categories.split(",") if args.categories else None
+            run_export(db, dep_id, args.out, categories=cats,
+                       mode="copy" if args.copy else "symlink")
+        elif args.command == "scan":
             dep_id = db.get_or_create_deployment(
                 args.deployment, str(Path(args.root).resolve()),
                 json.dumps(cfg.to_dict()),

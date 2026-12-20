@@ -167,6 +167,46 @@ def run_classify(cfg: Config, db: Database, deployment_id: int, log=print) -> di
     return summary
 
 
+def run_export(db: Database, deployment_id: int, out_dir: str | Path,
+               categories: list[str] | None = None, mode: str = "symlink",
+               log=print) -> dict:
+    """Materialize per-category views of the classified archive as symlink
+    (default) or copy folders: <out_dir>/<category>/<rel_path>.
+    Originals are never modified; symlinks keep the archive single-sourced."""
+    import shutil
+    root_row = db.conn.execute(
+        "SELECT root_path FROM deployments WHERE id = ?", (deployment_id,)
+    ).fetchone()
+    if not root_row or not root_row["root_path"]:
+        raise ValueError("deployment has no root_path — run scan first")
+    root = Path(root_row["root_path"])
+    rows = db.conn.execute(
+        """SELECT i.rel_path, c.category FROM classifications c
+           JOIN images i ON i.id = c.image_id WHERE i.deployment_id = ?""",
+        (deployment_id,),
+    ).fetchall()
+    out = Path(out_dir)
+    counts: dict[str, int] = {}
+    for r in rows:
+        cat = r["category"]
+        if categories and cat not in categories:
+            continue
+        src = root / r["rel_path"]
+        dst = out / cat / r["rel_path"]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.exists() or dst.is_symlink():
+            continue
+        if mode == "symlink":
+            dst.symlink_to(src)
+        elif mode == "copy":
+            shutil.copy2(src, dst)
+        else:
+            raise ValueError(f"unknown export mode: {mode!r}")
+        counts[cat] = counts.get(cat, 0) + 1
+    log(f"exported {sum(counts.values())} views to {out} ({mode}): {counts}")
+    return counts
+
+
 def run_report(db: Database, deployment_id: int, log=print) -> dict:
     counts = db.category_counts(deployment_id)
     total = sum(counts.values())

@@ -151,3 +151,27 @@ def test_stats_config_change_triggers_reprocessing(env):
     cfg.thresholds.null_max_intensity = 99
     s4 = run_scan(cfg, db, dep, archive, log=lambda *a: None)
     assert s4["n_processed"] == 0
+
+
+def test_export_symlink_views(env, tmp_path):
+    """export materializes per-category symlink folders without touching originals."""
+    import os
+    from tgpre.pipeline import run_export
+    archive, cfg, db, dep = env
+    populate(archive)
+    run_scan(cfg, db, dep, archive, log=lambda *a: None)
+    run_classify(cfg, db, dep, log=lambda *a: None)
+    out = tmp_path / "views"
+    counts = run_export(db, dep, out, log=lambda *a: None)
+    assert sum(counts.values()) == 6
+    assert counts.get("dark") == 1 and counts.get("null") == 3
+    dark_links = list((out / "dark").iterdir())
+    assert len(dark_links) == 1
+    link = dark_links[0]
+    assert link.is_symlink()
+    assert link.resolve() == (archive / link.name).resolve()   # points at the original
+    # originals untouched: still exactly 6 files in the archive
+    assert len(list(archive.iterdir())) == 6
+    # subset export
+    counts2 = run_export(db, dep, tmp_path / "views2", categories=["dark"], log=lambda *a: None)
+    assert counts2 == {"dark": 1}
