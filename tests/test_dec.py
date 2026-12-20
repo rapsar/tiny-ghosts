@@ -763,3 +763,21 @@ def test_encoder_cache_bounded(dec_env):
     # most-recently used entries survive; refs are re-encoded on demand
     part = enc.encode(archive / "f005.jpg", "original")
     assert part["type"] == "input_image"
+
+
+def test_lite_review_report(dec_env, tmp_path):
+    """Lite report: physical thumbnails + width attributes, no CSS needed."""
+    archive, pre, db, dep, dec = dec_env
+    run_detect(db, dep, archive, pre, dec, ids=[1, 3, 5],
+               client=FakeClient(probability=0.9), log=lambda *a: None)
+    from dec.report import generate_review_report
+    out = generate_review_report(db, dep, archive, tmp_path / "lite.html", dec, pre,
+                                 min_probability=0.5)
+    page = out.read_text()
+    assert 'width="360"' in page                       # HTML width attribute
+    assert '_enh.jpg' in page                          # enhanced copy referenced
+    thumbs = list((tmp_path / "lite_thumbs").glob("*.jpg"))
+    assert thumbs                                      # physical thumbnails written
+    from PIL import Image
+    w, h = Image.open(thumbs[0]).size
+    assert w <= 360                                    # physically downscaled

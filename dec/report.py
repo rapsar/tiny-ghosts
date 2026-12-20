@@ -259,3 +259,172 @@ bSlider.addEventListener('input', applyFilters);
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(page, encoding="utf-8")
     return out_path
+
+
+# ----------------------------------------------------- lite review report
+#
+# Bulletproof variant for viewers that strip or override CSS/JS (chat
+# previews, embedded webviews): images are physically downscaled JPEG
+# thumbnails referenced with HTML width attributes (no CSS needed), layout
+# uses inline styles only, results are plain text lines, and each target
+# gets a pre-rendered contrast/brightness-enhanced copy so no slider is
+# required.  The JS sliders are still included as progressive enhancement
+# for real browsers.
+
+def _write_thumb(src_path, dst_path, width, pre_cfg, enhance=False):
+    import cv2
+    import numpy as np
+    from tgpre.imstats import apply_roi, decode_image
+    arr = decode_image(src_path)
+    if arr is None:
+        return False
+    arr = apply_roi(arr, pre_cfg)
+    h, w = arr.shape[:2]
+    if w > width:
+        arr = cv2.resize(arr, (width, max(1, int(h * width / w))),
+                         interpolation=cv2.INTER_AREA)
+    if enhance:
+        f = arr.astype(np.float32)
+        f = (f - 128.0) * 2.0 + 128.0        # contrast x2
+        f = f * 1.8                           # brightness x1.8
+        arr = np.clip(f, 0, 255).astype(np.uint8)
+    return bool(cv2.imwrite(str(dst_path), arr, [cv2.IMWRITE_JPEG_QUALITY, 85]))
+
+
+_LITE_SCRIPT = """
+<script>
+const cSlider = document.getElementById('contrast');
+const bSlider = document.getElementById('brightness');
+function applyFilters() {
+  const f = 'contrast(' + cSlider.value + ') brightness(' + bSlider.value + ')';
+  document.querySelectorAll('img').forEach(im => { im.style.filter = f; });
+}
+function resetFilters() { cSlider.value = 1; bSlider.value = 1; applyFilters(); }
+if (cSlider && bSlider) {
+  cSlider.addEventListener('input', applyFilters);
+  bSlider.addEventListener('input', applyFilters);
+}
+</script>
+"""
+
+
+def generate_review_report(db, deployment_id: int, root: Path, out_path: Path,
+                           cfg: DecConfig, pre_cfg,
+                           min_probability: float = 0.15,
+                           title: str = "tiny-ghosts — review queue",
+                           target_width: int = 360, ctx_width: int = 150,
+                           enhance: bool = True) -> Path:
+    """Lite HTML review report: physical thumbnails + width attributes +
+    pre-rendered enhanced target copies. Works without CSS or JS."""
+    conn = db.conn
+    row = conn.execute(
+        "SELECT config_hash FROM detections WHERE deployment_id=? "
+        "ORDER BY created_at DESC, id DESC LIMIT 1", (deployment_id,)).fetchone()
+    config_hash = row["config_hash"] if row else None
+    dep = conn.execute("SELECT name FROM deployments WHERE id=?",
+                       (deployment_id,)).fetchone()
+    paths = {r["id"]: r["rel_path"] for r in conn.execute(
+        "SELECT id, rel_path FROM images WHERE deployment_id=?", (deployment_id,))}
+    labels = {}
+    for r in conn.execute("SELECT image_id, label, reviewer FROM human_labels"):
+        labels[r["image_id"]] = r
+    detections = conn.execute(
+        "SELECT d.*, i.rel_path FROM detections d JOIN images i ON i.id=d.image_id "
+        "WHERE d.deployment_id=? AND d.config_hash=? AND d.predicate_probability >= ? "
+        "ORDER BY d.predicate_probability DESC",
+        (deployment_id, config_hash, min_probability)).fetchall()
+    reqs = conn.execute(
+        "SELECT COUNT(*) n, COALESCE(SUM(cost_usd),0) c FROM api_requests "
+        "WHERE deployment_id=? AND config_hash=?",
+        (deployment_id, config_hash)).fetchone()
+
+    out_path = Path(out_path)
+    thumb_dir = out_path.parent / (out_path.stem + "_thumbs")
+    thumb_dir.mkdir(parents=True, exist_ok=True)
+    written: set[str] = set()
+
+    def thumb(image_id, role, width, enh=False):
+        rel = paths.get(image_id)
+        if not rel:
+            return None
+        name = f"{image_id}_{role}{'_enh' if enh else ''}.jpg"
+        if name not in written:
+            _write_thumb(root / rel, thumb_dir / name, width, pre_cfg, enhance=enh)
+            written.add(name)
+        return f"{thumb_dir.name}/{name}"
+
+    def img(src, width, border=""):
+        if not src:
+            return ""
+        return (f'<img src="{src}" width="{width}" '
+                f'style="width:{width}px;max-width:100%;height:auto;'
+                f'display:inline-block;vertical-align:top;{border}">')
+
+    cards = []
+    for d in detections:
+        pid = d["image_id"]
+        p = d["predicate_probability"]
+        cls = classify_probability(p, cfg) if p is not None else "—"
+        lab = labels.get(pid)
+        lab_txt = f"{lab['label']} ({lab['reviewer'] or '?'})" if lab else "—"
+        parts = [
+            f'<div style="border:1px solid #888;border-radius:6px;padding:8px;'
+            f'margin-bottom:14px;max-width:100%">',
+            f'<p style="margin:2px 0"><b>image {pid} · p={p:.3f} · {cls}</b> · '
+            f'category {d["category_at_execution"]} · {d["rel_path"]}</p>',
+            '<p style="margin:4px 0">',
+            img(thumb(pid, "target", target_width), target_width,
+                "border:2px solid #7ad"),
+        ]
+        if enhance:
+            parts.append(img(thumb(pid, "target", target_width, enh=True),
+                             target_width, "border:2px solid #fd6"))
+            parts.append(f'<span style="font-size:11px;color:#fd6">'
+                         f'enhanced (contrast ×2, brightness ×1.8)</span>')
+        parts.append('</p><p style="margin:4px 0;font-size:11px;color:#9ab">')
+        for role, rid, caption in (
+            ("daylight", d["daylight_ref_id"], "daylight ref"),
+            ("twilight", d["twilight_ref_id"], "twilight ref"),
+            ("prev", d["prev_frame_id"],
+             f'prev {d["prev_offset_s"]:+.0f}s' if d["prev_offset_s"] is not None else "prev"),
+            ("next", d["next_frame_id"],
+             f'next {d["next_offset_s"]:+.0f}s' if d["next_offset_s"] is not None else "next"),
+        ):
+            if rid and rid in paths:
+                parts.append(img(thumb(rid, role, ctx_width), ctx_width,
+                                 "border:1px solid #444"))
+                parts.append(f" {caption} (id {rid}) &nbsp; ")
+        parts.append('</p>')
+        parts.append(f'<p style="margin:2px 0;font-size:12px">human label: {lab_txt}'
+                     f' · status: {d["status"]}</p>')
+        parts.append('</div>')
+        cards.append("".join(parts))
+
+    n = len(detections)
+    page = "\n".join([
+        "<!DOCTYPE html>",
+        '<html lang="en"><head><meta charset="utf-8">',
+        f"<title>{_esc(title)}</title></head>",
+        '<body style="background:#111;color:#eee;font-family:sans-serif;'
+        'margin:10px;max-width:100%">',
+        # control bar: inline-styled, fixed; degrades to a plain bar without CSS/JS
+        '<div style="position:fixed;top:0;left:0;right:0;background:#111;'
+        'border-bottom:1px solid #555;padding:6px;z-index:99;font-size:13px">',
+        'contrast <input type="range" id="contrast" min="1" max="5" step="0.1" value="1"> ',
+        'brightness <input type="range" id="brightness" min="0.5" max="4" step="0.1" value="1"> ',
+        '<button onclick="resetFilters()">reset</button>',
+        "</div>",
+        '<div style="height:44px"></div>',   # spacer for the fixed bar
+        f"<h2>{_esc(title)}</h2>",
+        f"<p>deployment: {_esc(dep['name'] if dep else deployment_id)} · "
+        f"{n} images (p ≥ {min_probability}) · requests: {reqs['n']} · "
+        f"cost: ${reqs['c']:.2f} · thresholds: neg &lt; {cfg.thresholds.negative}, "
+        f"pos ≥ {cfg.thresholds.positive}</p>",
+        "<p>Yellow-bordered image = enhanced copy (contrast ×2, brightness ×1.8) "
+        "rendered on disk — no slider needed. Sliders above work in real browsers.</p>",
+        *cards,
+        _LITE_SCRIPT,
+        "</body></html>",
+    ])
+    out_path.write_text(page, encoding="utf-8")
+    return out_path
