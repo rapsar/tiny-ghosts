@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     db = Database(args.db)
     try:
         if args.command == "export":
-            dep_id = db.get_or_create_deployment(args.deployment, "")
+            dep_id = db.get_or_create_deployment(args.deployment)
             cats = args.categories.split(",") if args.categories else None
             run_export(db, dep_id, args.out, categories=cats,
                        mode="copy" if args.copy else "symlink")
@@ -76,10 +76,10 @@ def main(argv: list[str] | None = None) -> int:
             )
             run_scan(cfg, db, dep_id, Path(args.root), workers=args.workers, limit=args.limit)
         elif args.command == "classify":
-            dep_id = db.get_or_create_deployment(args.deployment, "")
+            dep_id = db.get_or_create_deployment(args.deployment)
             run_classify(cfg, db, dep_id)
         elif args.command == "report":
-            dep_id = db.get_or_create_deployment(args.deployment, "")
+            dep_id = db.get_or_create_deployment(args.deployment)
             run_report(db, dep_id)
     finally:
         db.close()

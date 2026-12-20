@@ -114,3 +114,13 @@ def test_runs_recorded(db):
     assert row["command"] == "scan" and row["n_processed"] == 8
     assert row["finished_at"] is not None
     assert json.loads(row["summary"])["n_scanned"] == 10
+
+
+def test_get_or_create_does_not_clobber_root_path(db):
+    """Regression: classify/report/export pass no root_path and must not wipe it."""
+    id1 = db.get_or_create_deployment("cam1", "/real/root")
+    id2 = db.get_or_create_deployment("cam1")            # no root_path
+    id3 = db.get_or_create_deployment("cam1", "")         # empty string
+    assert id1 == id2 == id3
+    row = db.conn.execute("SELECT root_path FROM deployments WHERE id=?", (id1,)).fetchone()
+    assert row["root_path"] == "/real/root"

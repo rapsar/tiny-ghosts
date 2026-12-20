@@ -118,20 +118,29 @@ class Database:
 
     # ---------------- deployments ----------------
 
-    def get_or_create_deployment(self, name: str, root_path: str, config_json: str | None = None) -> int:
+    def get_or_create_deployment(self, name: str, root_path: str | None = None,
+                                 config_json: str | None = None) -> int:
+        """Get or create a deployment.  Existing rows are only updated with
+        non-empty values — passing "" / None never clobbers a stored root_path."""
         row = self.conn.execute(
             "SELECT id FROM deployments WHERE name = ?", (name,)
         ).fetchone()
         if row:
-            self.conn.execute(
-                "UPDATE deployments SET root_path = ?, config_json = ? WHERE id = ?",
-                (root_path, config_json, row["id"]),
-            )
+            if root_path:
+                self.conn.execute(
+                    "UPDATE deployments SET root_path = ? WHERE id = ?",
+                    (root_path, row["id"]),
+                )
+            if config_json:
+                self.conn.execute(
+                    "UPDATE deployments SET config_json = ? WHERE id = ?",
+                    (config_json, row["id"]),
+                )
             self.conn.commit()
             return int(row["id"])
         cur = self.conn.execute(
             "INSERT INTO deployments (name, root_path, config_json, created_at) VALUES (?,?,?,?)",
-            (name, root_path, config_json, utcnow()),
+            (name, root_path or "", config_json, utcnow()),
         )
         self.conn.commit()
         return int(cur.lastrowid)
