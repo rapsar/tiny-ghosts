@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-20 · **Prepared by:** Mistral Vibe session · **For:** reviewing agent
 **Repo:** `rapsar/tiny-ghosts`, branch `main` (v1 preserved on branch `legacy-v1`)
-**Working copy used for this run:** `/Users/rss367/.vibe/scratch/a1d6124e-e990-47a1-993c-319a91995b01/tiny-ghosts`
+**Working copy:** this repository checkout (clone from GitHub); run database at `.tgpre/wakefield.db` (gitignored, not in Git)
 **Database:** `.tgpre/wakefield.db` (gitignored, SQLite, 87 MB)
 
 ---

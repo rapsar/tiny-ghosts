@@ -31,3 +31,6 @@ __pycache__/
 *.db-wal
 *.db-shm
 .tgpre/
+
+# Python packaging artifacts
+*.egg-info/
