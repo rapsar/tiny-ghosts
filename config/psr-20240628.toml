@@ -1,0 +1,16 @@
+# 2024pyd/20240628_PSR — Meidase S5 trail camera, 2560x1440, 1,443 frames,
+# evening of 2024-06-28.  Filenames lack timestamp prefixes and include
+# Finder " 2" collision suffixes (camera restarted numbering); acquisition
+# times come from EXIF DateTimeOriginal (present on all frames).
+#
+# Banner verification (2026-12-20, `tgpre banner`, 80-frame sample, 30 dark):
+# burned-in text cluster = bottom 120 rows (min=max=120 across dark frames).
+# drop_bottom_rows=160 matches config/wakefield-springs.toml (same camera
+# model, same measured 120px banner) for cross-deployment comparability.
+
+[roi]
+mode = "full"
+drop_bottom_rows = 160
+
+[processing]
+workers = 8
