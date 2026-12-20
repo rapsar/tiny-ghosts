@@ -47,6 +47,27 @@ def main(argv: list[str] | None = None) -> int:
     p_init = sub.add_parser("init-config", help="write the default config to a TOML file")
     p_init.add_argument("--out", required=True)
 
+    p_det = sub.add_parser("detect", help="run Decisions API detection (stage 2)")
+    p_det.add_argument("--dec-config", default="config/decisions.toml")
+    p_det.add_argument("--pre-config", default=None,
+                       help="preprocessing TOML for ROI (default: built-in defaults)")
+    p_det.add_argument("--mode", default=None, choices=["predicate", "choice", "both"])
+    p_det.add_argument("--limit", type=int, default=None)
+    p_det.add_argument("--dry-run", action="store_true",
+                       help="plan + cost estimate only; submits nothing")
+    p_det.add_argument("--categories", default=None, help="comma-separated subset")
+    p_det.add_argument("--include-null", action="store_true",
+                       help="include null images (false-negative audit)")
+    p_det.add_argument("--sample", type=int, default=None, help="random sample of N targets")
+    p_det.add_argument("--seed", type=int, default=0)
+    p_det.add_argument("--ids-file", default=None, help="file with one image id per line")
+    p_det.add_argument("--date-from", default=None, help="EXIF format YYYY:MM:DD HH:MM:SS")
+    p_det.add_argument("--date-to", default=None)
+    p_det.add_argument("--force", action="store_true", help="re-detect even if done")
+
+    p_sum = sub.add_parser("detect-summary", help="summarize detection results")
+    p_sum.add_argument("--dec-config", default="config/decisions.toml")
+
     args = ap.parse_args(argv)
 
     if args.command == "init-config":
@@ -81,6 +102,31 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "report":
             dep_id = db.get_or_create_deployment(args.deployment)
             run_report(db, dep_id)
+        elif args.command in ("detect", "detect-summary"):
+            from dec.config import load_dec_config
+            from dec.runner import run_detect, run_summary
+            dec_cfg = load_dec_config(args.dec_config)
+            pre_cfg = load_config(args.pre_config) if args.pre_config else Config()
+            dep_id = db.get_or_create_deployment(args.deployment)
+            row = db.conn.execute("SELECT root_path FROM deployments WHERE id=?",
+                                  (dep_id,)).fetchone()
+            root = Path(row["root_path"]) if row and row["root_path"] else None
+            if args.command == "detect-summary":
+                run_summary(db, dep_id, dec_cfg)
+            else:
+                if root is None:
+                    ap.error("deployment has no root_path — run scan first")
+                ids = None
+                if args.ids_file:
+                    ids = [int(x) for x in Path(args.ids_file).read_text().split()
+                           if x.strip()]
+                run_detect(db, dep_id, root, pre_cfg, dec_cfg,
+                           mode=args.mode, dry_run=args.dry_run, limit=args.limit,
+                           sample=args.sample, seed=args.seed, ids=ids,
+                           date_from=args.date_from, date_to=args.date_to,
+                           categories=(args.categories.split(",") if args.categories else None),
+                           include_null=True if args.include_null else None,
+                           force=args.force)
     finally:
         db.close()
     return 0

@@ -1,0 +1,57 @@
+# Decisions API detection configuration (v2 stage 2)
+# All values are proposed starting parameters, not validated defaults.
+# Detection identity (config hash) covers model, prompt, context, representation
+# and ROI — changing any of these creates a distinct detection identity and
+# does NOT overwrite previous results.  Probability thresholds below are
+# read at query time and never invalidate stored API results.
+
+[decision]
+model = "gpt-6-luna"
+mode = "predicate"              # predicate | choice | both
+prompt_version = "firefly_v1"  # file: prompts/<version>.txt
+target_detail = "original"     # low | high | auto | original
+
+[context]
+daylight = true
+twilight = true
+daylight_detail = "high"
+twilight_detail = "high"
+previous_frames = 1
+following_frames = 1
+temporal_detail = "original"
+max_temporal_gap_seconds = 30  # do not cross recording gaps larger than this
+# manual reference overrides (image ids in the DB, or absolute file paths):
+# daylight_ref = ""
+# twilight_ref = ""
+
+[images]
+representation = "original"    # original | contrast | dilated | original_plus_enhanced
+use_preprocessing_roi = true   # apply the deployment's banner crop / ROI
+jpeg_quality = 90              # re-encode quality for API payloads
+
+[selection]
+categories = ["dark", "twilight", "daylight"]   # null excluded by default
+include_null = false                            # true = false-negative audit mode
+
+[thresholds]
+negative = 0.15               # p < negative  -> automated negative
+positive = 0.85               # p >= positive -> automated positive
+                               # between      -> requires human review
+
+[execution]
+questions_per_request = 20    # start small; API reportedly allows up to 400
+max_concurrent_requests = 2
+max_retries = 3
+retry_backoff_seconds = 2.0
+max_targets = 0               # 0 = no limit; safeguard for large runs
+max_cost_usd = 0.0            # 0 = no budget cap; abort run above this
+
+[pricing]
+# verify against https://developers.openai.com/api/docs/pricing before runs
+input_per_mtok_usd = 0.10
+cached_input_per_mtok_usd = 0.01
+output_per_mtok_usd = 0.50
+# image tokenization for gpt-6-luna is NOT publicly documented — these are
+# planning estimates only; actual usage is recorded from API responses:
+estimated_image_tokens = { low = 85, high = 1500, auto = 1500, original = 3000 }
+estimated_text_tokens_per_question = 400

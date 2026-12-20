@@ -136,3 +136,28 @@ tests/            57 pytest tests (engine, classification, DB, pipeline)
 docs/             legacy-audit.md, performance.md
 pre/ gpt/ ...     legacy v1 scripts (preserved on branch legacy-v1)
 ```
+
+## Stage 2 — Decisions API detection (`dec/`)
+
+Probabilistic firefly detection via OpenAI Decisions API (`gpt-6-luna`),
+built on the preprocessing DB.  See [docs/decisions.md](docs/decisions.md).
+
+```bash
+# plan + cost estimate only (no API calls):
+.venv/bin/python -m tgpre.cli --db .tgpre/wakefield.db --deployment wakefield \
+    detect --dec-config config/decisions.toml --pre-config config/wakefield-springs.toml \
+    --dry-run --limit 20
+
+# live (requires OPENAI_API_KEY; start small!):
+... detect --limit 20 --mode predicate        # or --mode choice / both
+... detect-summary                            # results at current thresholds
+
+# labeled-set benchmark infrastructure:
+.venv/bin/python benchmark/evaluate_decisions.py --db .tgpre/wakefield.db \
+    --labels labels.csv --profile E --dry-run
+```
+
+Modes: `predicate` (probability), `choice` (negative/positive/ambiguous +
+probabilities), `both`.  Detection identity = (image_id, config_hash,
+target_hash); thresholds apply at read time.  97 tests passing (mocked API).
+Live smoke test pending credentials + authorization.

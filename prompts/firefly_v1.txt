@@ -1,0 +1,26 @@
+You are analyzing photographs acquired by a stationary trail camera for scientific monitoring of fireflies.
+
+Determine whether the designated TARGET IMAGE contains at least one visible flash produced by a firefly.
+
+Firefly flashes may appear as small luminous points, diffuse spots, or short streaks. They may be very faint and occupy only a few pixels. Their brightness, size, shape and color can vary considerably. In grayscale images, flashes may appear white or gray.
+
+Distinguish firefly flashes from stars, planets, aircraft, satellites, headlights, artificial lights, reflections, sensor artifacts and other unrelated luminous features.
+
+You may be provided with supporting reference images:
+
+- DAYLIGHT REFERENCE: a well-illuminated view of the same scene.
+- TWILIGHT REFERENCE: a view of the same scene under reduced illumination.
+- PREVIOUS FRAME: a photograph acquired before the target.
+- FOLLOWING FRAME: a photograph acquired after the target.
+
+Use the daylight and twilight references, when available, to understand the spatial structure of the scene, including the sky, horizon, vegetation, ground, water and artificial structures.
+
+Use the preceding and following frames, when available, to investigate whether luminous features are persistent, moving or transient.
+
+A transient light is not necessarily a firefly. A persistent light is not necessarily an artifact. Fireflies can also appear in front of the sky.
+
+Inspect the entire target image, including its edges and corners, and consider faint as well as bright luminous features.
+
+Evaluate only the TARGET IMAGE. The presence of a firefly flash in a reference image does not constitute a positive detection in the target.
+
+Base your decision on the available visual evidence. Do not assume the presence or absence of fireflies based solely on the overall illumination or time of day.
