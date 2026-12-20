@@ -48,12 +48,15 @@ def _choice_class(sel: str | None) -> str | None:
 
 def generate_report(db, deployment_id: int, root: Path, out_path: Path,
                     cfg: DecConfig, config_hash: str | None = None,
-                    title: str = "tiny-ghosts — Decisions API report") -> Path:
+                    title: str = "tiny-ghosts — Decisions API report",
+                    min_probability: float | None = None) -> Path:
     """Write a single-file HTML report; returns the output path.
 
     Defaults to the most recent detection configuration in the database.
     Automated classes are recomputed at the CURRENT configured thresholds
-    (thresholds never invalidate stored API results).
+    (thresholds never invalidate stored API results).  With min_probability,
+    only detections at or above that predicate probability are rendered
+    (highest first) — useful to keep large-run reports lightweight.
     """
     conn = db.conn
     if config_hash is None:
@@ -75,11 +78,15 @@ def generate_report(db, deployment_id: int, root: Path, out_path: Path,
             "ORDER BY created_at"):
         labels[r["image_id"]] = r                      # latest wins
 
-    detections = conn.execute(
-        "SELECT d.*, i.rel_path, i.acquired_at FROM detections d "
-        "JOIN images i ON i.id = d.image_id "
-        "WHERE d.deployment_id=? AND d.config_hash=? "
-        "ORDER BY d.image_id", (deployment_id, config_hash)).fetchall()
+    q = ("SELECT d.*, i.rel_path, i.acquired_at FROM detections d "
+         "JOIN images i ON i.id = d.image_id "
+         "WHERE d.deployment_id=? AND d.config_hash=? ")
+    params: list = [deployment_id, config_hash]
+    if min_probability is not None:
+        q += "AND d.predicate_probability >= ? "
+        params.append(min_probability)
+    q += "ORDER BY d.predicate_probability DESC NULLS LAST, d.image_id"
+    detections = conn.execute(q, params).fetchall()
 
     requests = conn.execute(
         "SELECT * FROM api_requests WHERE deployment_id=? AND config_hash=? "
