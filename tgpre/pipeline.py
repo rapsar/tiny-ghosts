@@ -71,8 +71,10 @@ def run_scan(cfg: Config, db: Database, deployment_id: int, root: Path,
     """Incremental, resumable statistics pass over the archive."""
     cv2.setNumThreads(cfg.processing.opencv_threads)
     workers = workers or cfg.processing.workers
+    stats_hash = cfg.stats_hash()
     run_id = db.start_run(deployment_id, "scan",
-                          {"workers": workers, "root": str(root)}, STATS_VERSION)
+                          {"workers": workers, "root": str(root), "stats_hash": stats_hash},
+                          STATS_VERSION)
     t0 = time.time()
 
     files = iter_image_files(root, cfg)
@@ -87,7 +89,8 @@ def run_scan(cfg: Config, db: Database, deployment_id: int, root: Path,
     summary = {"n_scanned": n_scanned, "n_processed": 0, "n_skipped": 0, "n_failed": 0}
 
     # count how many are actually due for processing (for the skipped count)
-    pending_all = db.fetch_pending(deployment_id, STATS_VERSION, cfg.processing.retry_errors)
+    pending_all = db.fetch_pending(deployment_id, STATS_VERSION, cfg.processing.retry_errors,
+                                   stats_hash=stats_hash)
     summary["n_skipped"] = n_scanned - len(pending_all)
     if limit:
         pending_all = pending_all[:limit]
@@ -111,7 +114,7 @@ def run_scan(cfg: Config, db: Database, deployment_id: int, root: Path,
                 i = futures[fut]
                 results.append((i, fut.result()))
 
-        rows = [_stats_to_row(i, s) for i, s in results]
+        rows = [{**_stats_to_row(i, s), "stats_hash": stats_hash} for i, s in results]
         db.write_stats_batch(rows)
         summary["n_processed"] += sum(1 for _, s in results if s.status == "done")
         summary["n_failed"] += sum(1 for _, s in results if s.status == "error")

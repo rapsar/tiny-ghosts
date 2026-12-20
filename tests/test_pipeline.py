@@ -131,3 +131,22 @@ def test_reclassify_with_new_thresholds_uses_stored_stats(env):
     cls = run_classify(cfg, db, dep, log=lambda *a: None)
     assert cls["counts"]["null"] == before["null"] + 1
     assert db.stale_classifications(dep, cfg.classification_hash()) == 0
+
+
+def test_stats_config_change_triggers_reprocessing(env):
+    """Changing the ROI crop (stats-affecting config) must invalidate stored
+    statistics and reprocess images on the next scan — automatically."""
+    archive, cfg, db, dep = env
+    populate(archive)
+    s1 = run_scan(cfg, db, dep, archive, log=lambda *a: None)
+    assert s1["n_processed"] == 6
+    s2 = run_scan(cfg, db, dep, archive, log=lambda *a: None)
+    assert s2["n_processed"] == 0                      # unchanged -> skipped
+    cfg.roi.drop_bottom_rows = 10                      # stats-affecting change
+    assert cfg.stats_hash() != ""
+    s3 = run_scan(cfg, db, dep, archive, log=lambda *a: None)
+    assert s3["n_processed"] == 6                      # all reprocessed
+    # classification-only changes must NOT trigger reprocessing
+    cfg.thresholds.null_max_intensity = 99
+    s4 = run_scan(cfg, db, dep, archive, log=lambda *a: None)
+    assert s4["n_processed"] == 0

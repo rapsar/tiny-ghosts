@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS images (
     status        TEXT NOT NULL DEFAULT 'pending',  -- pending|processing|done|error
     error         TEXT,
     stats_version INTEGER,
+    stats_hash    TEXT,        -- hash of stats-affecting config (ROI, intensity...)
     hist          BLOB,        -- uint32[256] main intensity histogram
     red_hist      BLOB,        -- uint32[256] legacy red-channel histogram (optional)
     scalars       TEXT,        -- JSON object with all scalar statistics
@@ -97,6 +98,10 @@ class Database:
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.executescript(SCHEMA)
+        # lightweight migration for databases created before stats_hash existed
+        cols = [r[1] for r in self.conn.execute("PRAGMA table_info(images)")]
+        if "stats_hash" not in cols:
+            self.conn.execute("ALTER TABLE images ADD COLUMN stats_hash TEXT")
         self.conn.commit()
 
     def close(self) -> None:
@@ -174,14 +179,21 @@ class Database:
         self.conn.commit()
         return cur.rowcount
 
-    def fetch_pending(self, deployment_id: int, stats_version: int, retry_errors: bool, limit: int | None = None) -> list[sqlite3.Row]:
+    def fetch_pending(self, deployment_id: int, stats_version: int, retry_errors: bool,
+                      limit: int | None = None, stats_hash: str | None = None) -> list[sqlite3.Row]:
+        """Images due for (re)processing: pending, never processed, old stats
+        version, previous errors (if retry_errors), or a changed stats config
+        (stats_hash mismatch — e.g. ROI crop changed)."""
         sql = (
             "SELECT id, rel_path FROM images WHERE deployment_id = ? AND ("
             " status = 'pending' OR stats_version IS NULL OR stats_version != ?"
             + (" OR status = 'error'" if retry_errors else "")
+            + (" OR stats_hash IS NULL OR stats_hash != ?" if stats_hash else "")
             + ") ORDER BY id"
         )
         params: list[Any] = [deployment_id, stats_version]
+        if stats_hash:
+            params.append(stats_hash)
         if limit:
             sql += " LIMIT ?"
             params.append(limit)
@@ -205,13 +217,13 @@ class Database:
                 """
                 UPDATE images SET
                     status = ?, error = ?, width = ?, height = ?, full_height = ?,
-                    acquired_at = ?, stats_version = ?, hist = ?, red_hist = ?, scalars = ?
+                    acquired_at = ?, stats_version = ?, stats_hash = ?, hist = ?, red_hist = ?, scalars = ?
                 WHERE id = ?
                 """,
                 [
                     (
                         r["status"], r["error"], r["width"], r["height"], r["full_height"],
-                        r["acquired_at"], r["stats_version"],
+                        r["acquired_at"], r["stats_version"], r.get("stats_hash"),
                         r["hist"], r["red_hist"],
                         json.dumps(r["scalars"]) if r["scalars"] is not None else None,
                         r["id"],

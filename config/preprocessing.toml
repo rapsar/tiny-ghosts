@@ -10,6 +10,11 @@ mode = "top_rows"
 top_rows = 1280
 bottom_rows = 0
 # box = [x0, y0, x1, y1]   # used only when mode = "box"
+# drop_bottom_rows trims the bottom N rows of the selected region AFTER the
+# mode crop — resolution-independent crop for burned-in timestamp banners.
+# See config/wakefield-springs.toml for a verified example (banner = bottom
+# ~140 rows on 2560x1440 images; verified by row-profile analysis).
+drop_bottom_rows = 0
 
 [intensity]
 # max_rgb | luma | red
@@ -57,3 +62,4 @@ batch_size = 200
 extensions = [".jpg", ".jpeg"]
 recursive = true
 retry_errors = true
+read_exif = true              # EXIF acquisition timestamps (disable to save CPU)

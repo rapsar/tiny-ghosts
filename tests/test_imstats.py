@@ -28,16 +28,16 @@ def test_intensity_representations():
     assert 15 <= luma <= 25  # Rec.601 weighted
 
 
-def test_apply_roi_modes():
+def test_apply_roi_modes(cfg):
     arr = np.zeros((100, 50, 3), np.uint8)
     arr[80:, :] = 255  # bright bottom banner
-    cfg_top = type("C", (), {"roi": type("R", (), {"mode": "top_rows", "top_rows": 60, "bottom_rows": 0, "box": None})()})()
-    out = apply_roi(arr, cfg_top)
+    cfg.roi.mode = "top_rows"; cfg.roi.top_rows = 60
+    out = apply_roi(arr, cfg)
     assert out.shape[0] == 60 and out.max() == 0
-    cfg_full = type("C", (), {"roi": type("R", (), {"mode": "full", "top_rows": 0, "bottom_rows": 0, "box": None})()})()
-    assert apply_roi(arr, cfg_full).max() == 255
-    cfg_box = type("C", (), {"roi": type("R", (), {"mode": "box", "top_rows": 0, "bottom_rows": 0, "box": [10, 10, 30, 40]})()})()
-    out = apply_roi(arr, cfg_box)
+    cfg.roi.mode = "full"
+    assert apply_roi(arr, cfg).max() == 255
+    cfg.roi.mode = "box"; cfg.roi.box = [10, 10, 30, 40]
+    out = apply_roi(arr, cfg)
     assert out.shape == (30, 20, 3)
 
 
@@ -166,3 +166,23 @@ def test_histogram_stored_and_red_hist_optional(cfg, tmp_path):
     s2 = process_image(p, p.name, cfg)
     assert s2.red_hist is None
     assert s2.scalars["legacy_avg_red"] == pytest.approx(s.scalars["legacy_avg_red"])
+
+
+def test_drop_bottom_rows_resolution_independent(cfg, tmp_path):
+    """drop_bottom_rows trims the bottom N rows of the selected region,
+    composing with any mode — the resolution-independent banner crop."""
+    arr = gray_image(h=100, w=80, value=0)
+    arr[70:, :] = 255                            # banner in bottom 30 rows
+    cfg.roi.mode = "full"
+    cfg.roi.drop_bottom_rows = 40
+    p = write_jpeg(tmp_path / "banner2.jpg", arr)
+    s = process_image(p, p.name, cfg)
+    assert s.status == "done"
+    assert s.height == 60 and s.full_height == 100
+    assert s.scalars["max"] <= 2
+    # composes with top_rows: top 50 rows, then drop bottom 10 of those
+    cfg.roi.mode = "top_rows"
+    cfg.roi.top_rows = 50
+    cfg.roi.drop_bottom_rows = 10
+    s2 = process_image(p, p.name, cfg)
+    assert s2.height == 40

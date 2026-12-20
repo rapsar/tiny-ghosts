@@ -34,6 +34,10 @@ class ROIConfig:
     top_rows: int = 1280
     bottom_rows: int = 0
     box: list[int] | None = None  # [x0, y0, x1, y1]
+    drop_bottom_rows: int = 0  # additionally trim the bottom N rows of the selected
+        # region — resolution-independent crop for burned-in timestamp banners.
+        # e.g. 160 for cameras whose banner occupies the bottom ~140 rows
+        # (verified by row-profile analysis, see config/wakefield-springs.toml)
 
 
 @dataclass
@@ -122,6 +126,7 @@ class ProcessingConfig:
     extensions: list[str] = field(default_factory=lambda: [".jpg", ".jpeg"])
     recursive: bool = True
     retry_errors: bool = True       # reprocess images whose last status was "error"
+    read_exif: bool = True          # read EXIF acquisition timestamps (costs a little CPU)
 
 
 @dataclass
@@ -144,6 +149,27 @@ class Config:
             "intensity": asdict(self.intensity),
             "signal": asdict(self.signal),
             "thresholds": asdict(self.thresholds),
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True).encode()
+        ).hexdigest()[:16]
+
+    def stats_hash(self) -> str:
+        """Hash of everything that affects STORED statistics (histogram,
+        scalars, signal features) — but not classification.  When this
+        changes (e.g. ROI crop, intensity representation), stored stats are
+        invalid and images are reprocessed automatically on the next scan."""
+        payload = {
+            "roi": asdict(self.roi),
+            "intensity": asdict(self.intensity),
+            "color": asdict(self.color),
+            "signal": {
+                "compute_floor": self.signal.compute_floor,
+                "compute_max_median": self.signal.compute_max_median,
+                "abs_floor": self.signal.abs_floor,
+                "k": self.signal.k,
+                "min_component_area": self.signal.min_component_area,
+            },
         }
         return hashlib.sha256(
             json.dumps(payload, sort_keys=True).encode()

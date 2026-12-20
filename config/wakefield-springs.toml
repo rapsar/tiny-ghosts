@@ -1,0 +1,20 @@
+# Wakefield Springs deployment — 2024bww/others/WakefieldSprings/data
+# 19,460 JPEGs, 2560x1440, one frame every 10 s (June-July 2024).
+#
+# Banner verification (2026-12-19, row-profile analysis of night frames):
+# rows 0..~1300 are scene (mean ~5-8, max ~13-26); rows ~1300-1400 contain
+# the burned-in timestamp text (mean 45-60, max 255, 17-23% of pixels > 100).
+# Without cropping, the banner text sets max_intensity=255 and would be
+# detected as "signal" in Stage C -> false dark classifications.
+#
+# Crop: drop the bottom 160 rows (banner ~140 rows + margin).  For these
+# 1440-row images this is identical to legacy v1's top_rows=1280, but it is
+# resolution-independent.  Use mode="full" + drop_bottom_rows so other
+# resolutions from the same camera are handled correctly too.
+
+[roi]
+mode = "full"
+drop_bottom_rows = 160
+
+[processing]
+workers = 8

@@ -61,23 +61,31 @@ def decode_image(path: str | Path) -> np.ndarray | None:
         data = np.fromfile(str(path), dtype=np.uint8)
     except OSError:
         return None
-    if data.size == 0:
+    return decode_bytes(data)
+
+
+def decode_bytes(data: np.ndarray) -> np.ndarray | None:
+    """Decode from an in-memory byte buffer (uint8 array)."""
+    if data is None or data.size == 0:
         return None
     return cv2.imdecode(data, cv2.IMREAD_COLOR)
 
 
 def apply_roi(arr: np.ndarray, cfg: Config) -> np.ndarray:
+    """Select the region of interest.  `drop_bottom_rows` trims the bottom
+    N rows of the selected region afterwards (resolution-independent crop
+    for burned-in banners), so it composes with every mode."""
     roi = cfg.roi
     h, w = arr.shape[:2]
     if roi.mode == "full":
-        return arr
-    if roi.mode == "top_rows":
+        out = arr
+    elif roi.mode == "top_rows":
         n = min(max(roi.top_rows, 1), h)
-        return arr[:n, :, :]
-    if roi.mode == "bottom_rows":
+        out = arr[:n, :, :]
+    elif roi.mode == "bottom_rows":
         n = min(max(roi.bottom_rows, 1), h)
-        return arr[n:, :, :] if n < h else arr[:1, :, :]
-    if roi.mode == "box":
+        out = arr[n:, :, :] if n < h else arr[:1, :, :]
+    elif roi.mode == "box":
         if not roi.box or len(roi.box) != 4:
             raise ValueError("roi.mode='box' requires box=[x0,y0,x1,y1]")
         x0, y0, x1, y1 = roi.box
@@ -85,8 +93,15 @@ def apply_roi(arr: np.ndarray, cfg: Config) -> np.ndarray:
         x1, y1 = min(w, x1), min(h, y1)
         if x1 <= x0 or y1 <= y0:
             raise ValueError(f"empty ROI box {roi.box} for image {w}x{h}")
-        return arr[y0:y1, x0:x1, :]
-    raise ValueError(f"unknown roi.mode: {roi.mode!r}")
+        out = arr[y0:y1, x0:x1, :]
+    else:
+        raise ValueError(f"unknown roi.mode: {roi.mode!r}")
+    if roi.drop_bottom_rows > 0:
+        oh = out.shape[0]
+        n = min(roi.drop_bottom_rows, oh - 1)
+        if n > 0:
+            out = out[: oh - n, :, :]
+    return out
 
 
 def intensity_image(arr_bgr: np.ndarray, representation: str,
@@ -193,13 +208,19 @@ def signal_features(gray: np.ndarray, median: float, mad: float, cfg: Config) ->
     return result
 
 
-def read_acquired_at(path: str | Path) -> str | None:
-    """EXIF acquisition timestamp (DateTimeOriginal preferred).  Returns
-    None when unavailable — file mtime is NEVER substituted."""
+def read_acquired_at(source: str | Path | bytes) -> str | None:
+    """EXIF acquisition timestamp (DateTimeOriginal preferred).  Accepts a
+    path or the already-read file bytes (avoids a second disk read).
+    Returns None when unavailable — file mtime is NEVER substituted."""
     if _PILImage is None:
         return None
     try:
-        with _PILImage.open(path) as im:
+        import io
+        if isinstance(source, (bytes, bytearray)):
+            im = _PILImage.open(io.BytesIO(source))
+        else:
+            im = _PILImage.open(source)
+        with im:
             exif = im.getexif()
             if not exif:
                 return None
@@ -229,13 +250,22 @@ def process_image(path: str | Path, rel_path: str, cfg: Config) -> ImageStats:
         st.status, st.error = "error", f"stat failed: {e}"
         return st
 
-    arr = decode_image(path)
+    arr = None
+    try:
+        # read the file ONCE; decode and EXIF both use these bytes
+        data = np.fromfile(str(path), dtype=np.uint8)
+    except OSError as e:
+        st.status, st.error = "error", f"read failed: {e}"
+        return st
+    arr = decode_bytes(data)
     if arr is None:
         st.status, st.error = "error", "unreadable or corrupt JPEG"
         return st
 
     try:
-        st.acquired_at = read_acquired_at(path)
+        st.acquired_at = (
+            read_acquired_at(data.tobytes()) if cfg.processing.read_exif else None
+        )
         st.full_height = arr.shape[0]
         roi = apply_roi(arr, cfg)
         st.height, st.width = roi.shape[:2]
