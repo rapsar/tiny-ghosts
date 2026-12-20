@@ -53,12 +53,19 @@ class ImageEncoder:
     """Encodes images to base64 JPEG data URLs with ROI + representation,
     caching results within a run."""
 
-    def __init__(self, pre_cfg: PreConfig, dec_images, roi_hash: str):
+    def __init__(self, pre_cfg: PreConfig, dec_images, roi_hash: str,
+                 max_cache: int = 128):
         self.pre_cfg = pre_cfg
         self.representation = dec_images.representation
         self.use_roi = dec_images.use_preprocessing_roi
         self.quality = dec_images.jpeg_quality
         self.roi_hash = roi_hash
+        # Bounded FIFO cache: a full-archive run touches ~11k unique images;
+        # an unbounded cache would hold several GB of base64 in RAM.
+        # 128 entries comfortably covers the working set of one request
+        # chunk (~24 unique images for 20 targets + refs), so within-chunk
+        # reuse still hits; only cross-chunk boundary images are re-encoded.
+        self.max_cache = max_cache
         self._cache: dict[tuple, str] = {}
 
     def encode(self, path: str | Path, detail: str) -> dict:
@@ -77,6 +84,8 @@ class ImageEncoder:
             if not ok:
                 raise ValueError(f"JPEG encode failed: {path}")
             self._cache[key] = base64.b64encode(buf.tobytes()).decode("ascii")
+            while len(self._cache) > self.max_cache:
+                self._cache.pop(next(iter(self._cache)))   # evict oldest
         return {
             "type": "input_image",
             "image_url": f"data:image/jpeg;base64,{self._cache[key]}",

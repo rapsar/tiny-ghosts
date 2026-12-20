@@ -750,3 +750,16 @@ def test_html_report(dec_env, tmp_path):
     assert "positive (tester)" in page           # human label joined
     assert "file://" in page                     # images referenced by URI
     assert 'class="badge warn"' not in page     # pred 0.9 + choice positive agree
+
+
+def test_encoder_cache_bounded(dec_env):
+    """Full-archive runs must not accumulate every image's base64 in RAM."""
+    archive, pre, db, dep, dec = dec_env
+    from dec.representations import ImageEncoder
+    enc = ImageEncoder(pre, dec.images, pre.stats_hash(), max_cache=3)
+    for name in ("f001.jpg", "f002.jpg", "f003.jpg", "f004.jpg", "f005.jpg"):
+        enc.encode(archive / name, "original")
+    assert len(enc._cache) == 3          # FIFO eviction keeps the bound
+    # most-recently used entries survive; refs are re-encoded on demand
+    part = enc.encode(archive / "f005.jpg", "original")
+    assert part["type"] == "input_image"
