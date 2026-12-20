@@ -189,8 +189,8 @@ def generate_report(db, deployment_id: int, root: Path, out_path: Path,
  figure {{ margin: 0; min-width: 0; flex: 0 1 auto; }}
  figcaption {{ font-size: .68rem; color: #9ab; max-width: 110px; word-break: break-word; }}
  img {{ max-width: 100%; height: auto; }}
- img.ctx {{ max-width: 110px; max-height: 10vh; border: 1px solid #444; }}
- img.target {{ max-width: 280px; max-height: 24vh; border: 2px solid #7ad; }}
+ .ctx img {{ max-width: 110px; max-height: 10vh; border: 1px solid #444; }}
+ .target img {{ max-width: 280px; max-height: 24vh; border: 2px solid #7ad; }}
  table {{ max-width: 100%; border-collapse: collapse; font-size: .8rem; }}
  table.res {{ margin-top: .5rem; table-layout: fixed; width: 100%; }}
  table.res th, table.res td {{ border: 1px solid #333; padding: .2rem .5rem; text-align: left;

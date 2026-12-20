@@ -749,6 +749,11 @@ def test_html_report(dec_env, tmp_path):
     assert "0.900" in page                       # predicate probability rendered
     assert "positive (tester)" in page           # human label joined
     assert "file://" in page                     # images referenced by URI
+    # regression: size-cap selectors must match the actual markup
+    # (class lives on <figure>, so selectors must be descendant ".target img")
+    assert ".target img" in page and '<figure class="target"><img' in page
+    assert ".ctx img" in page and '<figure class="ctx"><img' in page
+    assert "max-width: 280px" in page
     assert 'class="badge warn"' not in page     # pred 0.9 + choice positive agree
 
 
