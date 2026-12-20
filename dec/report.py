@@ -180,7 +180,8 @@ def generate_report(db, deployment_id: int, root: Path, out_path: Path,
 <title>{_esc(title)}</title>
 <style>
  * {{ box-sizing: border-box; }}
- html, body {{ max-width: 100%; overflow-x: hidden; }}
+ html {{ max-width: 100%; }}
+ body {{ max-width: 100%; overflow-x: clip; }}
  body {{ font-family: -apple-system, sans-serif; margin: 1rem; background: #111; color: #eee; }}
  h1 {{ font-size: 1.3rem; }} h2 {{ font-size: .95rem; margin-bottom: .4rem; word-break: break-word; }}
  .card {{ border: 1px solid #333; border-radius: 8px; padding: .8rem; margin-bottom: 1rem; max-width: 100%; }}
