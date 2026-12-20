@@ -179,21 +179,28 @@ def generate_report(db, deployment_id: int, root: Path, out_path: Path,
 <html lang="en"><head><meta charset="utf-8">
 <title>{_esc(title)}</title>
 <style>
- body {{ font-family: -apple-system, sans-serif; margin: 2rem; background: #111; color: #eee; }}
- h1 {{ font-size: 1.4rem; }} h2 {{ font-size: 1rem; margin-bottom: .4rem; }}
- .card {{ border: 1px solid #333; border-radius: 8px; padding: 1rem; margin-bottom: 1.2rem; }}
- .figs {{ display: flex; flex-wrap: wrap; gap: .8rem; align-items: flex-start; }}
- figure {{ margin: 0; }} figcaption {{ font-size: .72rem; color: #9ab; max-width: 23vw; }}
- img.ctx {{ max-width: 23vw; max-height: 20vh; border: 1px solid #444; }}
- img.target {{ max-width: 42vw; max-height: 42vh; border: 2px solid #7ad; }}
- table.res {{ border-collapse: collapse; margin-top: .6rem; font-size: .85rem; }}
- table.res th, table.res td {{ border: 1px solid #333; padding: .25rem .6rem; text-align: left; }}
- table.req {{ border-collapse: collapse; font-size: .8rem; margin: 1rem 0; }}
- table.req th, table.req td {{ border: 1px solid #333; padding: .2rem .5rem; }}
- .badge {{ font-size: .72rem; padding: .1rem .4rem; border-radius: 4px; margin-left: .5rem; }}
+ * {{ box-sizing: border-box; }}
+ html, body {{ max-width: 100%; overflow-x: hidden; }}
+ body {{ font-family: -apple-system, sans-serif; margin: 1rem; background: #111; color: #eee; }}
+ h1 {{ font-size: 1.3rem; }} h2 {{ font-size: .95rem; margin-bottom: .4rem; word-break: break-word; }}
+ .card {{ border: 1px solid #333; border-radius: 8px; padding: .8rem; margin-bottom: 1rem; max-width: 100%; }}
+ .figs {{ display: flex; flex-wrap: wrap; gap: .6rem; align-items: flex-start; max-width: 100%; }}
+ figure {{ margin: 0; min-width: 0; flex: 0 1 auto; }}
+ figcaption {{ font-size: .7rem; color: #9ab; max-width: 180px; word-break: break-word; }}
+ img {{ max-width: 100%; height: auto; }}
+ img.ctx {{ max-width: 180px; max-height: 16vh; border: 1px solid #444; }}
+ img.target {{ max-width: 460px; max-height: 38vh; border: 2px solid #7ad; }}
+ table {{ max-width: 100%; border-collapse: collapse; font-size: .8rem; }}
+ table.res {{ margin-top: .5rem; table-layout: fixed; width: 100%; }}
+ table.res th, table.res td {{ border: 1px solid #333; padding: .2rem .5rem; text-align: left;
+                              word-break: break-word; vertical-align: top; }}
+ .reqwrap {{ max-width: 100%; overflow-x: auto; }}
+ table.req {{ font-size: .75rem; }}
+ table.req th, table.req td {{ border: 1px solid #333; padding: .15rem .4rem; white-space: nowrap; }}
+ .badge {{ font-size: .7rem; padding: .1rem .4rem; border-radius: 4px; margin-left: .5rem; }}
  .badge.warn {{ background: #553; color: #fd6; }} .badge.err {{ background: #522; color: #f99; }}
- .mono {{ font-family: ui-monospace, monospace; font-size: .75rem; color: #9ab; }}
- .sum span {{ margin-right: 1.2rem; }}
+ .mono {{ font-family: ui-monospace, monospace; font-size: .72rem; color: #9ab; word-break: break-all; }}
+ .sum {{ font-size: .85rem; }} .sum span {{ margin-right: 1rem; white-space: nowrap; }}
 </style></head><body>
 <h1>{_esc(title)}</h1>
 <p class="sum">
@@ -213,11 +220,13 @@ def generate_report(db, deployment_id: int, root: Path, out_path: Path,
   <span>generated {now}</span>
 </p>
 <h2>API requests</h2>
+<div class="reqwrap">
 <table class="req">
 <tr><th>id</th><th>status</th><th>input tok</th><th>cached tok</th><th>cost $</th>
     <th>payload</th><th>elapsed s</th><th>attempts</th><th>error</th></tr>
 {req_rows}
 </table>
+</div>
 {''.join(cards)}
 </body></html>"""
 
