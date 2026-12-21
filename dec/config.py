@@ -52,7 +52,10 @@ class ImagesSection:
 
 @dataclass
 class SelectionSection:
-    categories: list[str] = field(default_factory=lambda: ["dark", "twilight", "daylight"])
+    # Routing policy (2026-12-20): "dark" images are NOT sent through the
+    # Decisions API for now — they are routed to classical CV / blob analysis
+    # (deferred). Opt in explicitly via config for experiments/audits.
+    categories: list[str] = field(default_factory=lambda: ["twilight", "daylight"])
     include_null: bool = False        # true → false-negative audit mode
 
 

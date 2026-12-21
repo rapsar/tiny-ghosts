@@ -32,7 +32,10 @@ use_preprocessing_roi = true   # apply the deployment's banner crop / ROI
 jpeg_quality = 90              # re-encode quality for API payloads
 
 [selection]
-categories = ["dark", "twilight", "daylight"]   # null excluded by default
+# Routing policy: "dark" is NOT sent through the Decisions API for now
+# (routed to classical CV / blob analysis, deferred). Add "dark" back
+# here explicitly for experiments or audits.
+categories = ["twilight", "daylight"]           # null and dark excluded by default
 include_null = false                            # true = false-negative audit mode
 
 [thresholds]

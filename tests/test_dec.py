@@ -86,6 +86,9 @@ def dec_env(tmp_path):
     run_scan(pre, db, dep, archive, log=lambda *a: None)
     run_classify(pre, db, dep, log=lambda *a: None)
     dec = DecConfig()
+    # mechanics tests opt into "dark" explicitly; the policy default
+    # (twilight+daylight only) is asserted in test_default_selection_excludes_dark
+    dec.selection.categories = ["dark", "twilight", "daylight"]
     dec.execution.questions_per_request = 2
     dec.context.previous_frames = 0
     dec.context.following_frames = 0
@@ -792,3 +795,17 @@ def test_lite_review_report(dec_env, tmp_path):
     out2 = generate_review_report(db, dep, archive, tmp_path / "lite_enh.html",
                                   dec, pre, min_probability=0.5, enhance=True)
     assert '_enh.jpg' in out2.read_text()
+
+
+def test_default_selection_excludes_dark(dec_env):
+    """Routing policy: dark images are not sent through the Decisions API
+    by default (classical CV route, deferred); null also excluded."""
+    archive, pre, db, dep, dec = dec_env
+    default_cfg = DecConfig()
+    assert default_cfg.selection.categories == ["twilight", "daylight"]
+    ts = select_targets(db, dep, archive, default_cfg)
+    cats = sorted(t.category for t in ts)
+    assert cats == ["daylight", "twilight"]       # the 2 dark frames excluded
+    # explicit opt-in still works for experiments
+    ts_dark = select_targets(db, dep, archive, default_cfg, categories=["dark"])
+    assert len(ts_dark) == 2

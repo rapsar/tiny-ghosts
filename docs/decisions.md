@@ -129,3 +129,14 @@ HTML report (`dec/report.py`) showing each target with its contextual images,
 predicate/choice probabilities, human labels, per-request usage/cost, and
 predicate-vs-choice disagreement badges. Automated classes in the report are
 recomputed at the *current* configured thresholds.
+
+## Routing policy (updated 2026-12-20)
+
+**`dark` images are NOT sent through the Decisions API for now.** They are
+routed to classical CV / blob analysis (deferred stage). The default
+selection categories are `["twilight", "daylight"]`; add `"dark"` back
+explicitly in the config for experiments or audits. `null` remains excluded
+by default (opt in via `include_null` for false-negative audits).
+
+Note: the PSR 2024-06-28 run predates this policy and includes 19 dark
+targets; those results remain stored in the local DB (gitignored).

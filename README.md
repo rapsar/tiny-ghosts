@@ -141,6 +141,9 @@ pre/ gpt/ ...     legacy v1 scripts (preserved on branch legacy-v1)
 
 Probabilistic firefly detection via OpenAI Decisions API (`gpt-6-luna`),
 built on the preprocessing DB.  See [docs/decisions.md](docs/decisions.md).
+Routing policy: `twilight` and `daylight` go through the Decisions API;
+`dark` is routed to classical CV / blob analysis (deferred) and `null` is
+skipped — both opt-in via config for audits.
 
 ```bash
 # plan + cost estimate only (no API calls):
